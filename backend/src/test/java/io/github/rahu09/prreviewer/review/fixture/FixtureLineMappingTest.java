@@ -7,6 +7,9 @@ import io.github.rahu09.prreviewer.context.DiffParser;
 import io.github.rahu09.prreviewer.context.budget.ContextBudget;
 import io.github.rahu09.prreviewer.context.location.AllowedLocation;
 import io.github.rahu09.prreviewer.context.location.AnnotatedDiff;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,8 +25,16 @@ class FixtureLineMappingTest {
 
 	private final FixtureLoader loader = new FixtureLoader(new FixtureProperties("../evaluation/datasets"), JsonMapper.builder().build());
 
-	static Stream<String> fixtureIds() {
-		return Stream.of("list-orders-unpaginated", "list-orders-paginated", "cancel-order-swallowed", "cancel-order-handled");
+	/** Every fixture folder on disk, so a newly generated fixture is checked without editing this test. */
+	static Stream<String> fixtureIds() throws IOException {
+		try (Stream<Path> dirs = Files.list(Path.of("../evaluation/datasets/dev"))) {
+			List<String> ids = dirs.filter(d -> Files.isRegularFile(d.resolve("fixture.json")))
+					.map(d -> d.getFileName().toString())
+					.sorted()
+					.toList();
+			assertThat(ids).as("dev fixtures").hasSizeGreaterThanOrEqualTo(10);
+			return ids.stream();
+		}
 	}
 
 	@ParameterizedTest

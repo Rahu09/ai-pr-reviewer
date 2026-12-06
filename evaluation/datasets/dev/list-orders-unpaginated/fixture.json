@@ -4,7 +4,7 @@
   "kind": "buggy",
   "sourceBranch": "feature/list-orders-unpaginated",
   "baseBranch": "main",
-  "headSha": "a5055d31ff2339a409638f0d4931cbbacd323dc5",
+  "headSha": "6448d04843045577892c06a43e045125b8759a22",
   "baseSha": "77e240c47e89c647f97310792926683b22cd0bf9",
   "expectedFindings": [
     {

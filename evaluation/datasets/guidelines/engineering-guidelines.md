@@ -2,32 +2,29 @@
 
 Each rule has a stable ID. Reviewers cite the ID, so never renumber a rule; add a new one instead.
 
-## API-01 Resource paths use plural nouns
-Paths name collections with plural nouns (`/orders`, `/orders/{id}`). Verbs belong in the HTTP method, not the path. Actions that are not CRUD use a sub-resource (`POST /orders/{id}/cancel`).
+The rules are split over four files:
 
-## API-02 Use accurate HTTP status codes
-`POST` that creates a resource returns `201 Created` with a `Location` header. Unknown resources return `404`, invalid input `400`, and a conflict with the current state of a resource `409`. Never return `200` for a request that did not do what was asked.
+| File | Prefixes | What it covers |
+|---|---|---|
+| `engineering-guidelines.md` (this file) | COD, SEC, TST | General coding, security and testing rules |
+| `api-conventions.md` | API | HTTP paths, status codes, pagination, input validation |
+| `error-handling.md` | ERR | Exceptions, problem details, failing fast |
+| `architecture-decisions.md` | ARC | Layering, records, dependencies |
 
-## API-03 Collection endpoints must be paginated
-Any endpoint that returns a collection takes `page` (zero-based) and `size` (default 20, maximum 100) and returns a page object with `items`, `page`, `size` and `total`. Returning every row of an unbounded table is not allowed, because the response grows with the data and will eventually exhaust memory or time out.
+## COD-01 Never return null
+A method that may have no result returns `Optional<T>` for a single value and an empty collection for many. Never return `null` and never call `Optional.orElse(null)`. Callers handle the empty case explicitly, usually with `orElseThrow` and a domain exception, so a missing value becomes a `404` or `409` instead of a `NullPointerException` and a `500`.
 
-## API-04 Validate every request body
-Request bodies are records annotated with Bean Validation (`@NotBlank`, `@Positive`, ...) and bound with `@Valid`. Controllers never trust unvalidated input.
+## COD-02 Money is BigDecimal
+Prices, totals and discounts use `BigDecimal`, compared with `compareTo`, never `double` or `float` and never `equals` (which also compares the scale).
 
-## ERR-01 Return problem details, never stack traces
-Errors are rendered as RFC 9457 `ProblemDetail` responses by one `@RestControllerAdvice`. Responses never contain stack traces or internal class names.
+## COD-03 Comments must match the code
+A comment or Javadoc that claims a check, guarantee or behaviour the code does not implement is a defect, because readers and reviewers trust it. When the code changes, the comment changes in the same commit; when they disagree, fix whichever is wrong.
 
-## ERR-02 Never swallow exceptions
-Do not catch an exception and ignore it, return a default, or only log it when the caller needs to know about the failure. Either handle it in a way that is visible to the caller, or let it propagate to the central handler. An empty `catch` block, or a `catch` that hides the failure behind a success response, is a defect.
-
-## ERR-03 Domain failures use specific exception types
-Business failures are signalled by specific, named exceptions (`OrderNotFoundException`, `OrderStateException`), each mapped to a status code in the central handler. Do not throw or map generic `RuntimeException` or `IllegalStateException` for domain failures.
-
-## ARC-01 Controllers contain no business logic
-Controllers translate HTTP to method calls and back. Decisions about orders (state changes, totals, rules) live in the domain types or the service.
-
-## ARC-02 Data is carried in records
-DTOs and domain values are immutable records with validation in the compact constructor. No setters, no Lombok, no mutable DTOs.
+## SEC-01 Never log personal data or secrets
+Logs never contain request bodies, customer identifiers, tokens or keys. Log the order ID and the outcome instead.
 
 ## TST-01 Every new endpoint has tests for success and failure
 A new endpoint comes with at least one test for the success path and one for an expected failure (not found, invalid input or conflict).
+
+## TST-02 A bug fix comes with a regression test
+A change that fixes a bug adds a test that fails without the fix. The test asserts the observable behaviour (status code, response body, thrown exception), not internal details.
