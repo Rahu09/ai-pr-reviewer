@@ -1,6 +1,8 @@
 package io.github.rahu09.prreviewer.knowledge.retrieval;
 
+import io.github.rahu09.prreviewer.context.FileDiff;
 import io.github.rahu09.prreviewer.knowledge.KnowledgeProperties;
+import io.github.rahu09.prreviewer.knowledge.model.RankingOutcome;
 import io.github.rahu09.prreviewer.knowledge.model.RetrievedChunk;
 import java.util.Comparator;
 import java.util.List;
@@ -35,7 +37,12 @@ public class SimilarityRanker implements ContextRanker {
 	}
 
 	@Override
-	public List<RetrievedChunk> rank(String query, List<RetrievedChunk> candidates) {
+	public RankingOutcome rank(List<FileDiff> reviewed, List<RetrievedChunk> candidates) {
+		return new RankingOutcome.Ranked(RankingOutcome.Ranker.SIMILARITY, null, select(candidates), List.of());
+	}
+
+	/** The similarity choice on its own: also what {@code JevRanker} falls back to. */
+	public List<RetrievedChunk> select(List<RetrievedChunk> candidates) {
 		return candidates.stream()
 				.filter(c -> c.similarity() >= threshold)
 				.sorted(BEST_FIRST)

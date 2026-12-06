@@ -1,6 +1,7 @@
 package io.github.rahu09.prreviewer.review.api;
 
 import io.github.rahu09.prreviewer.context.budget.SkippedFile;
+import io.github.rahu09.prreviewer.knowledge.model.RankingDecisions;
 import io.github.rahu09.prreviewer.knowledge.model.RetrievalSummary;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.Publishable;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.SummaryOnly;
@@ -12,7 +13,10 @@ import io.github.rahu09.prreviewer.review.model.GenerationResult;
 import java.util.List;
 import java.util.UUID;
 
-/** The JSON a dry run returns (and the Python evaluation will read later): every finding with its status and reason. */
+/**
+ * The JSON a dry run returns (and the Python evaluation will read later): every finding with its status and reason,
+ * what retrieval found and, for SIMILARITY and JEV runs, what the ranker decided ({@code null} otherwise).
+ */
 public record ReviewReport(
 		UUID runId,
 		String provider,
@@ -25,6 +29,7 @@ public record ReviewReport(
 		List<SkippedFile> filesSkipped,
 		List<FindingView> findings,
 		RetrievalSummary retrieval,
+		RankingDecisions ranking,
 		FixtureMeta expected) {
 
 	public record FindingView(
@@ -46,7 +51,8 @@ public record ReviewReport(
 		GenerationResult g = outcome.generation();
 		return new ReviewReport(outcome.runId(), g.provider(), g.model(), g.promptVersion(), g.inputTokens(), g.outputTokens(),
 				outcome.allowedLocations(), outcome.filesReviewed(), outcome.filesSkipped(),
-				outcome.results().stream().map(ReviewReport::view).toList(), RetrievalSummary.of(outcome.evidence()), expected);
+				outcome.results().stream().map(ReviewReport::view).toList(), RetrievalSummary.of(outcome.evidence()),
+				outcome.evidence().ranking() == null ? null : RankingDecisions.of(outcome.evidence().ranking()), expected);
 	}
 
 	private static FindingView view(ValidationResult result) {

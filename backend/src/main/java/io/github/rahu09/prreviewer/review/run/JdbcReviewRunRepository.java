@@ -1,6 +1,7 @@
 package io.github.rahu09.prreviewer.review.run;
 
 import io.github.rahu09.prreviewer.context.budget.SkippedFile;
+import io.github.rahu09.prreviewer.knowledge.model.RankingDecisions;
 import io.github.rahu09.prreviewer.knowledge.model.RetrievalSummary;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.Publishable;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.SummaryOnly;
@@ -15,6 +16,7 @@ import io.github.rahu09.prreviewer.review.model.RunSource;
 import io.github.rahu09.prreviewer.review.model.RunStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -79,7 +81,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				    files_reviewed = CAST(:filesReviewed AS jsonb), files_skipped = CAST(:filesSkipped AS jsonb),
 				    allowed_locations = :allowedLocations, input_tokens = :inputTokens, output_tokens = :outputTokens,
 				    generation_ms = :generationMs, latency_ms = :latencyMs, finished_at = :finishedAt,
-				    retrieval = CAST(:retrieval AS jsonb)
+				    retrieval = CAST(:retrieval AS jsonb), ranking_decisions = CAST(:ranking AS jsonb)
 				WHERE id = :id
 				""")
 				.param("id", runId)
@@ -95,6 +97,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				.param("latencyMs", latencyMs)
 				.param("finishedAt", utc(finishedAt))
 				.param("retrieval", toJson(RetrievalSummary.of(outcome.evidence())))
+				.param("ranking", outcome.evidence().ranking() == null ? null : toJson(RankingDecisions.of(outcome.evidence().ranking())), Types.VARCHAR)
 				.update();
 		if (updated != 1) {
 			throw new IllegalStateException("review run " + runId + " does not exist");

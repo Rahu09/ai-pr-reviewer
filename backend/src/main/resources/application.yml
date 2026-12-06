@@ -63,7 +63,7 @@ reviewer:
     max-reviews-per-day: 50
     max-prompt-chars: 60000
 
-  # Guideline RAG (Chunk 8). mode: NONE | SIMILARITY; dry runs can override it per request (evaluation variants).
+  # Guideline RAG (Chunk 8). mode: NONE | SIMILARITY | JEV (Chunk 9); dry runs can override it per request (evaluation variants).
   # similarity-threshold: tuned on the dev fixtures (journal 08). A noise floor just under the lowest relevant
   # similarity seen (0.227); relevant and unrelated rules overlap, so it cannot separate them.
   # keep stays 3 (ADR-0006).
@@ -72,6 +72,19 @@ reviewer:
     similarity-threshold: 0.20
     candidates: 8
     keep: 3
+
+  # Jev relevance ranking (Chunk 9, PLAN §7, ADR-0007), used when the mode is JEV. Without a key, JEV falls back to
+  # similarity and the run records why. The key lives in .env only (never in this file).
+  jev:
+    base-url: https://api.typesafe.ai
+    api-key: ${TYPESAFE_API_KEY:}
+    model: jev-latest
+    timeout: 5s
+    concurrency: 4
+    max-retries: 2
+    backoff: 500ms
+    min-score: 2.0
+    max-change-chars: 4000
 
   github:
     pat: ${GITHUB_PAT:}

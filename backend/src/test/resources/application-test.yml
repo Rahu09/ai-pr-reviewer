@@ -3,3 +3,6 @@ spring.ai.model.chat: none
 # No embedding model either (only the RAG integration tests load ONNX, pitfalls §2), and reviews default to no retrieval.
 spring.ai.model.embedding: none
 reviewer.knowledge.mode: NONE
+# Never Jev (CLAUDE.md: tests never call real APIs), even if .env has a key: no key, and an address nothing listens on.
+reviewer.jev.api-key: ""
+reviewer.jev.base-url: http://127.0.0.1:9
