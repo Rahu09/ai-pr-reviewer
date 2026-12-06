@@ -1,5 +1,7 @@
 package io.github.rahu09.prreviewer.review.api;
 
+import io.github.rahu09.prreviewer.knowledge.EvidenceSelector;
+import io.github.rahu09.prreviewer.knowledge.TestKnowledge;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,14 +34,15 @@ class DryRunControllerTest {
 	private final GitHubSnapshotProvider github = org.mockito.Mockito.mock(GitHubSnapshotProvider.class);
 
 	private MockMvc mvc(ReviewGenerator generator) {
-		var orchestrator = new ReviewOrchestrator(generator, new FindingValidator(), new ReviewLimits(10, 400, 5, 50, 60_000), new InMemoryReviewRunRepository());
+		var orchestrator = new ReviewOrchestrator(generator, new FindingValidator(), new ReviewLimits(10, 400, 5, 50, 60_000), new InMemoryReviewRunRepository(),
+				EvidenceSelector.none(), TestKnowledge.PROPERTIES);
 		return MockMvcBuilders.standaloneSetup(new DryRunController(orchestrator, fixtures, github))
 				.setControllerAdvice(new ApiExceptionHandler())
 				.build();
 	}
 
 	private static ReviewGenerator answering(CandidateFinding... findings) {
-		return annotated -> new GenerationResult(new CandidateFindings(List.of(findings)), "stub", "stub-model", "review-v2", 10, 5);
+		return (annotated, _) -> new GenerationResult(new CandidateFindings(List.of(findings)), "stub", "stub-model", "review-v2", 10, 5);
 	}
 
 	@Test
@@ -134,7 +137,7 @@ class DryRunControllerTest {
 
 	@Test
 	void blankDiffIsRejected() throws Exception {
-		ReviewGenerator mustNotRun = annotated -> {
+		ReviewGenerator mustNotRun = (annotated, _) -> {
 			throw new AssertionError("must not be called");
 		};
 
@@ -145,7 +148,7 @@ class DryRunControllerTest {
 
 	@Test
 	void providerFailureBecomesA502ProblemWithoutStackTrace() throws Exception {
-		ReviewGenerator failing = annotated -> {
+		ReviewGenerator failing = (annotated, _) -> {
 			throw new ReviewGenerationException("Model returned malformed output after 2 attempts", null);
 		};
 

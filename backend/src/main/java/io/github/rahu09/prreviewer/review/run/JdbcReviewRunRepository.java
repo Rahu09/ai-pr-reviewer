@@ -1,6 +1,7 @@
 package io.github.rahu09.prreviewer.review.run;
 
 import io.github.rahu09.prreviewer.context.budget.SkippedFile;
+import io.github.rahu09.prreviewer.knowledge.model.RetrievalSummary;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.Publishable;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.SummaryOnly;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.Suppressed;
@@ -77,7 +78,8 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				SET status = 'SUCCEEDED', provider = :provider, model = :model, prompt_version = :promptVersion,
 				    files_reviewed = CAST(:filesReviewed AS jsonb), files_skipped = CAST(:filesSkipped AS jsonb),
 				    allowed_locations = :allowedLocations, input_tokens = :inputTokens, output_tokens = :outputTokens,
-				    generation_ms = :generationMs, latency_ms = :latencyMs, finished_at = :finishedAt
+				    generation_ms = :generationMs, latency_ms = :latencyMs, finished_at = :finishedAt,
+				    retrieval = CAST(:retrieval AS jsonb)
 				WHERE id = :id
 				""")
 				.param("id", runId)
@@ -92,6 +94,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				.param("generationMs", generationMs)
 				.param("latencyMs", latencyMs)
 				.param("finishedAt", utc(finishedAt))
+				.param("retrieval", toJson(RetrievalSummary.of(outcome.evidence())))
 				.update();
 		if (updated != 1) {
 			throw new IllegalStateException("review run " + runId + " does not exist");
@@ -184,9 +187,9 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 		};
 		jdbc.sql("""
 				INSERT INTO review_findings (id, run_id, position, location_id, file_path, line, side, category, title,
-				                             explanation, suggested_fix, suggested_test, status, reason)
+				                             explanation, suggested_fix, suggested_test, status, reason, evidence_refs)
 				VALUES (:id, :runId, :position, :locationId, :filePath, :line, :side, :category, :title,
-				        :explanation, :suggestedFix, :suggestedTest, :status, :reason)
+				        :explanation, :suggestedFix, :suggestedTest, :status, :reason, CAST(:evidenceRefs AS jsonb))
 				""")
 				.param("id", row.id())
 				.param("runId", row.runId())
@@ -202,6 +205,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				.param("suggestedTest", row.suggestedTest())
 				.param("status", row.status().name())
 				.param("reason", row.reason())
+				.param("evidenceRefs", toJson(f.evidenceRefs()))
 				.update();
 	}
 

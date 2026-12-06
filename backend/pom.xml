@@ -29,6 +29,7 @@
 	<properties>
 		<java.version>25</java.version>
 		<spring-ai.version>2.0.1</spring-ai.version>
+		<surefire.excludedGroups>tuning</surefire.excludedGroups>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -75,6 +76,11 @@
 		<dependency>
 			<groupId>org.springframework.ai</groupId>
 			<artifactId>spring-ai-starter-model-openai</artifactId>
+		</dependency>
+		<!-- Chunk 8: local ONNX embeddings (all-MiniLM-L6-v2, 384 dimensions), selected by spring.ai.model.embedding (ADR-0005) -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-model-transformers</artifactId>
 		</dependency>
 
 		<dependency>
@@ -129,6 +135,21 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<configuration>
+					<!-- ONNX runtime and DJL load native libraries; Java 24+ warns unless native access is granted (JEP 472).
+					     IPv4: on the dev machine Java's IPv6 connections time out, and the first embed() downloads the model (pitfalls §7). -->
+					<jvmArguments>--enable-native-access=ALL-UNNAMED -Djava.net.preferIPv4Stack=true</jvmArguments>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!-- Same reason, for the RAG integration test that loads the real embedding model. -->
+					<argLine>--enable-native-access=ALL-UNNAMED -Djava.net.preferIPv4Stack=true</argLine>
+					<!-- Measurements, not checks (RetrievalTuningReport): run with -Dgroups=tuning -Dsurefire.excludedGroups= -->
+					<excludedGroups>${surefire.excludedGroups}</excludedGroups>
+				</configuration>
 			</plugin>
 		</plugins>
 	</build>

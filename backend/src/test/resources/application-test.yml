@@ -1,2 +1,5 @@
 # Test profile: no external keys, no real LLM (pitfalls §2). Tests supply a stub ReviewGenerator.
 spring.ai.model.chat: none
+# No embedding model either (only the RAG integration tests load ONNX, pitfalls §2), and reviews default to no retrieval.
+spring.ai.model.embedding: none
+reviewer.knowledge.mode: NONE

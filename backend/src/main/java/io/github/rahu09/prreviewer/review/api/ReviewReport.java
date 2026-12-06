@@ -1,6 +1,7 @@
 package io.github.rahu09.prreviewer.review.api;
 
 import io.github.rahu09.prreviewer.context.budget.SkippedFile;
+import io.github.rahu09.prreviewer.knowledge.model.RetrievalSummary;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.Publishable;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.SummaryOnly;
 import io.github.rahu09.prreviewer.publishing.ValidationResult.Suppressed;
@@ -23,6 +24,7 @@ public record ReviewReport(
 		List<String> filesReviewed,
 		List<SkippedFile> filesSkipped,
 		List<FindingView> findings,
+		RetrievalSummary retrieval,
 		FixtureMeta expected) {
 
 	public record FindingView(
@@ -36,24 +38,25 @@ public record ReviewReport(
 			String title,
 			String explanation,
 			String suggestedFix,
-			String suggestedTest) {
+			String suggestedTest,
+			List<String> evidenceRefs) {
 	}
 
 	public static ReviewReport from(ReviewOutcome outcome, FixtureMeta expected) {
 		GenerationResult g = outcome.generation();
 		return new ReviewReport(outcome.runId(), g.provider(), g.model(), g.promptVersion(), g.inputTokens(), g.outputTokens(),
 				outcome.allowedLocations(), outcome.filesReviewed(), outcome.filesSkipped(),
-				outcome.results().stream().map(ReviewReport::view).toList(), expected);
+				outcome.results().stream().map(ReviewReport::view).toList(), RetrievalSummary.of(outcome.evidence()), expected);
 	}
 
 	private static FindingView view(ValidationResult result) {
 		return switch (result) {
 			case Publishable(var f, var category, var loc) -> new FindingView("PUBLISHABLE", null, loc.id(), loc.path(),
-					loc.line(), loc.side().name(), category.name(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest());
+					loc.line(), loc.side().name(), category.name(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
 			case SummaryOnly(var f, var category, var reason) -> new FindingView("SUMMARY_ONLY", reason, f.locationId(), null,
-					null, null, category.name(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest());
+					null, null, category.name(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
 			case Suppressed(var f, var reason) -> new FindingView("SUPPRESSED", reason, f.locationId(), null,
-					null, null, f.category(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest());
+					null, null, f.category(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
 		};
 	}
 }

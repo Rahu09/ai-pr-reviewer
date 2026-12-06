@@ -1,5 +1,6 @@
 package io.github.rahu09.prreviewer.ai;
 
+import io.github.rahu09.prreviewer.knowledge.model.EvidenceSet;
 import io.github.rahu09.prreviewer.review.ReviewGenerationException;
 import io.github.rahu09.prreviewer.review.ReviewGenerator;
 import io.github.rahu09.prreviewer.review.model.CandidateFindings;
@@ -28,7 +29,7 @@ import tools.jackson.core.JacksonException;
 @ConditionalOnExpression("'${spring.ai.model.chat:none}' != 'none'")
 public class SpringAiReviewGenerator implements ReviewGenerator {
 
-	static final String PROMPT_VERSION = "review-v2";
+	static final String PROMPT_VERSION = "review-v3";
 	private static final int MAX_ATTEMPTS = 2;
 	private static final Logger log = LoggerFactory.getLogger(SpringAiReviewGenerator.class);
 
@@ -45,14 +46,15 @@ public class SpringAiReviewGenerator implements ReviewGenerator {
 	}
 
 	@Override
-	public GenerationResult generate(String annotatedDiff) {
+	public GenerationResult generate(String annotatedDiff, EvidenceSet evidence) {
+		String evidenceText = evidence.promptText();
 		RuntimeException lastParseFailure = null;
 		for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
 			try {
-				// The diff is a template VARIABLE, never concatenated: Java code contains { } (pitfalls §3).
+				// Diff and evidence are template VARIABLES, never concatenated: both contain { } (pitfalls §3).
 				var response = chatClient.prompt()
 						.system(systemPrompt)
-						.user(u -> u.text(userTemplate).param("diff", annotatedDiff))
+						.user(u -> u.text(userTemplate).param("evidence", evidenceText).param("diff", annotatedDiff))
 						.call()
 						.responseEntity(CandidateFindings.class);
 				CandidateFindings findings = response.entity();

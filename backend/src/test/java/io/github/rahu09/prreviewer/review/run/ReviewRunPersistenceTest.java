@@ -1,5 +1,7 @@
 package io.github.rahu09.prreviewer.review.run;
 
+import io.github.rahu09.prreviewer.knowledge.EvidenceSelector;
+import io.github.rahu09.prreviewer.knowledge.TestKnowledge;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -58,7 +60,7 @@ class ReviewRunPersistenceTest {
 	private final FixtureLoader fixtures = new FixtureLoader(new FixtureProperties("../evaluation/datasets"), JsonMapper.builder().build());
 
 	private ReviewOrchestrator orchestratorWith(ReviewGenerator generator) {
-		return new ReviewOrchestrator(generator, new FindingValidator(), limits, runs);
+		return new ReviewOrchestrator(generator, new FindingValidator(), limits, runs, EvidenceSelector.none(), TestKnowledge.PROPERTIES);
 	}
 
 	private static String idOfLineContaining(String annotated, String needle) {
@@ -70,7 +72,7 @@ class ReviewRunPersistenceTest {
 	@Test
 	void everyFindingIsStoredAndTracesBackToTheRunTheSnapshotAndTheLocation() {
 		var fixture = fixtures.load("list-orders-unpaginated");
-		var orchestrator = orchestratorWith(annotated -> new GenerationResult(new CandidateFindings(List.of(
+		var orchestrator = orchestratorWith((annotated, _) -> new GenerationResult(new CandidateFindings(List.of(
 				new CandidateFinding(idOfLineContaining(annotated, "List<Order> list()"), "GUIDELINE", "Unbounded list", "Returns all orders", "Paginate", "Test it"),
 				new CandidateFinding("L9999", "CORRECTNESS", "Invented", "Model made up a location", "", ""),
 				new CandidateFinding("", "security", "Odd category", "Unknown category value", "", ""))),
@@ -118,7 +120,7 @@ class ReviewRunPersistenceTest {
 	void skippedFilesAreStoredWithTheirReasons() {
 		String diff = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-a\n+b\n";
 
-		ReviewOutcome outcome = orchestratorWith(_ -> {
+		ReviewOutcome outcome = orchestratorWith((_, _) -> {
 			throw new AssertionError("no model call expected");
 		}).review(ReviewSnapshot.ofDiff(diff), RunSource.DIFF, null);
 
@@ -136,7 +138,7 @@ class ReviewRunPersistenceTest {
 	void failedProviderCallProducesAFailedRunWithStageGeneration() {
 		var fixture = fixtures.load("cancel-order-swallowed");
 		long before = count();
-		var orchestrator = orchestratorWith(_ -> {
+		var orchestrator = orchestratorWith((_, _) -> {
 			throw new ReviewGenerationException("LLM call failed (stub)", null);
 		});
 
@@ -156,7 +158,7 @@ class ReviewRunPersistenceTest {
 
 	@Test
 	void missingPullRequestProducesAFailedRunWithStageFetchAndTheFetchedShasAreStored() {
-		var orchestrator = orchestratorWith(_ -> new GenerationResult(new CandidateFindings(null), "fake", "fake-model", "review-v2", 1, 1));
+		var orchestrator = orchestratorWith((_, _) -> new GenerationResult(new CandidateFindings(null), "fake", "fake-model", "review-v2", 1, 1));
 
 		assertThatThrownBy(() -> orchestrator.reviewFetched(RunSource.PR, "Rahu09/order-service-demo", 404, () -> {
 			throw new io.github.rahu09.prreviewer.github.GitHubException("GitHub 404 for pull request: not found", 404, null);
@@ -177,7 +179,7 @@ class ReviewRunPersistenceTest {
 	void damagedDiffProducesAFailedRunWithStageParsing() {
 		String truncated = "diff --git a/A.java b/A.java\n--- a/A.java\n+++ b/A.java\n@@ -1,5 +1,5 @@\n a\n";
 
-		assertThatThrownBy(() -> orchestratorWith(_ -> {
+		assertThatThrownBy(() -> orchestratorWith((_, _) -> {
 			throw new AssertionError("no model call expected");
 		}).review(ReviewSnapshot.ofDiff(truncated), RunSource.DIFF, null)).isInstanceOf(io.github.rahu09.prreviewer.context.DiffParseException.class);
 
@@ -189,7 +191,7 @@ class ReviewRunPersistenceTest {
 	void findingsAreAllOrNothingWithTheirRun() {
 		// A run that cannot be completed (unknown id) must not leave findings behind: complete() is one transaction.
 		var fixture = fixtures.load("list-orders-unpaginated");
-		ReviewOutcome outcome = orchestratorWith(annotated -> new GenerationResult(new CandidateFindings(List.of(
+		ReviewOutcome outcome = orchestratorWith((annotated, _) -> new GenerationResult(new CandidateFindings(List.of(
 				new CandidateFinding(idOfLineContaining(annotated, "List<Order> list()"), "GUIDELINE", "t", "e", "", ""))),
 				"fake", "fake-model", "review-v2", 1, 1)).review(fixture.snapshot(), RunSource.FIXTURE, null);
 		UUID unknown = UUID.randomUUID();
@@ -202,7 +204,7 @@ class ReviewRunPersistenceTest {
 	@Test
 	void getRunEndpointReturnsTheRunWithItsFindingsAnd404ForUnknownIds() throws Exception {
 		var fixture = fixtures.load("list-orders-unpaginated");
-		ReviewOutcome outcome = orchestratorWith(annotated -> new GenerationResult(new CandidateFindings(List.of(
+		ReviewOutcome outcome = orchestratorWith((annotated, _) -> new GenerationResult(new CandidateFindings(List.of(
 				new CandidateFinding(idOfLineContaining(annotated, "List<Order> list()"), "GUIDELINE", "Unbounded list", "e", "", ""))),
 				"fake", "fake-model", "review-v2", 7, 3)).review(fixture.snapshot(), RunSource.FIXTURE, null);
 		MockMvc mvc = MockMvcBuilders.standaloneSetup(new RunController(runs)).setControllerAdvice(new ApiExceptionHandler()).build();

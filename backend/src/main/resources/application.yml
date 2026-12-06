@@ -13,6 +13,11 @@ spring:
       enabled: true
 
   ai:
+    # The first embed() downloads the ONNX model (~90 MB) and DJL's tokenizer library; cache them (pitfalls §7).
+    embedding:
+      transformer:
+        cache:
+          directory: ${EMBEDDING_CACHE_DIR:${user.home}/.prreviewer/embedding-cache}
     google:
       genai:
         api-key: ${GEMINI_API_KEY:}
@@ -33,9 +38,11 @@ spring:
 
 # Provider selection (ADR-0018): LLM_PROVIDER = google-genai (default) | openai.
 # Flat dotted keys on purpose: spring.ai.model.embedding and spring.ai.model.embedding.text can't both be YAML maps.
-# Every model type the starters could auto-configure is switched off except chat, so the app starts with one key.
+# Every model type the starters could auto-configure is switched off except chat and the LOCAL embedding model, so
+# the app starts with one key. Embeddings: all-MiniLM-L6-v2 via ONNX in-process (Chunk 8, ADR-0005), never a provider:
+# spring.ai.model.embedding=transformers also stops the OpenAI starter from registering its own embedding model.
 spring.ai.model.chat: ${LLM_PROVIDER:google-genai}
-spring.ai.model.embedding: none
+spring.ai.model.embedding: transformers
 spring.ai.model.embedding.text: none
 spring.ai.model.image: none
 spring.ai.model.audio.speech: none
@@ -55,6 +62,16 @@ reviewer:
     max-inline-findings: 5
     max-reviews-per-day: 50
     max-prompt-chars: 60000
+
+  # Guideline RAG (Chunk 8). mode: NONE | SIMILARITY; dry runs can override it per request (evaluation variants).
+  # similarity-threshold: tuned on the dev fixtures (journal 08). A noise floor just under the lowest relevant
+  # similarity seen (0.227); relevant and unrelated rules overlap, so it cannot separate them.
+  # keep stays 3 (ADR-0006).
+  knowledge:
+    mode: ${RETRIEVAL_MODE:SIMILARITY}
+    similarity-threshold: 0.20
+    candidates: 8
+    keep: 3
 
   github:
     pat: ${GITHUB_PAT:}

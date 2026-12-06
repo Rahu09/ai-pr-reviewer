@@ -4,6 +4,9 @@ import io.github.rahu09.prreviewer.context.DiffParser;
 import io.github.rahu09.prreviewer.context.FileDiff;
 import io.github.rahu09.prreviewer.context.budget.ContextBudget;
 import io.github.rahu09.prreviewer.context.location.AnnotatedDiff;
+import io.github.rahu09.prreviewer.knowledge.EvidenceSelector;
+import io.github.rahu09.prreviewer.knowledge.KnowledgeProperties;
+import io.github.rahu09.prreviewer.knowledge.model.EvidenceSet;
 import io.github.rahu09.prreviewer.publishing.FindingValidator;
 import io.github.rahu09.prreviewer.publishing.ValidationResult;
 import io.github.rahu09.prreviewer.review.model.FailedStage;
@@ -21,7 +24,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * The engine: snapshot → parse diff → budget → annotate with location IDs → LLM → validate, and every run is
+ * The engine: snapshot → parse diff → budget → annotate with location IDs → guideline retrieval (Chunk 8) → LLM →
+ * validate, and every run is
  * recorded (Chunk 5). The dry-run API calls this now; the webhook consumer calls the very same method later,
  * so evaluation measures the real thing.
  */
@@ -34,15 +38,20 @@ public class ReviewOrchestrator {
 	private final FindingValidator validator;
 	private final ReviewLimits limits;
 	private final ReviewRunRepository runs;
+	private final EvidenceSelector guidelines;
+	private final KnowledgeProperties knowledge;
 	private static final String UNKNOWN_SHA = "unknown";
 
 	private final Clock clock = Clock.systemUTC();
 
-	public ReviewOrchestrator(ReviewGenerator generator, FindingValidator validator, ReviewLimits limits, ReviewRunRepository runs) {
+	public ReviewOrchestrator(ReviewGenerator generator, FindingValidator validator, ReviewLimits limits, ReviewRunRepository runs,
+			EvidenceSelector guidelines, KnowledgeProperties knowledge) {
 		this.generator = generator;
 		this.validator = validator;
 		this.limits = limits;
 		this.runs = runs;
+		this.guidelines = guidelines;
+		this.knowledge = knowledge;
 	}
 
 	/**
@@ -67,7 +76,8 @@ public class ReviewOrchestrator {
 
 	private ReviewOutcome run(RunSource source, String repo, int prNumber, String baseSha, String headSha,
 			Supplier<ReviewSnapshot> fetch, ReviewConfig.Override override) {
-		ReviewConfig config = override == null ? ReviewConfig.from(limits) : override.applyTo(ReviewConfig.from(limits));
+		ReviewConfig defaults = ReviewConfig.from(limits, knowledge.mode());
+		ReviewConfig config = override == null ? defaults : override.applyTo(defaults);
 		Instant started = clock.instant();
 		UUID runId = runs.start(new ReviewRunRepository.RunStart(source, repo, prNumber, baseSha, headSha, config, started));
 
@@ -75,7 +85,7 @@ public class ReviewOrchestrator {
 		ReviewOutcome outcome;
 		long generationMs = 0;
 		try {
-			ReviewSnapshot snapshot = fetch.get();
+			final ReviewSnapshot snapshot = fetch.get();
 			if (UNKNOWN_SHA.equals(headSha)) {
 				runs.attachSnapshot(runId, snapshot.baseSha(), snapshot.headSha());
 			}
@@ -88,17 +98,23 @@ public class ReviewOrchestrator {
 			if (annotated.locations().isEmpty()) {
 				// Nothing the model could comment on: skip the paid call. An empty review is a valid outcome (PLAN §6 rule 4).
 				log.info("Nothing to review in {}#{} ({} files skipped)", snapshot.repo(), snapshot.prNumber(), selection.skipped().size());
-				outcome = new ReviewOutcome(runId, config, reviewedPaths, selection.skipped(), 0, GenerationResult.notCalled(), List.of());
+				outcome = new ReviewOutcome(runId, config, reviewedPaths, selection.skipped(), 0, GenerationResult.notCalled(), List.of(),
+						EvidenceSet.none(config.retrievalMode()));
 			}
 			else {
+				stage = FailedStage.RETRIEVAL;
+				EvidenceSet evidence = guidelines.select(config.retrievalMode(), source, snapshot, selection.reviewed());
+
 				stage = FailedStage.GENERATION;
 				Instant generationStart = clock.instant();
-				GenerationResult generation = generator.generate(annotated.text());
+				GenerationResult generation = generator.generate(annotated.text(), evidence);
 				generationMs = Duration.between(generationStart, clock.instant()).toMillis();
 
 				stage = FailedStage.VALIDATION;
-				List<ValidationResult> results = validator.validate(generation.findings().findings(), annotated.locations(), config.maxInlineFindings());
-				outcome = new ReviewOutcome(runId, config, reviewedPaths, selection.skipped(), annotated.locations().size(), generation, results);
+				List<ValidationResult> results = validator.validate(generation.findings().findings(), annotated.locations(),
+						config.maxInlineFindings(), evidence.ids());
+				outcome = new ReviewOutcome(runId, config, reviewedPaths, selection.skipped(), annotated.locations().size(), generation,
+						results, evidence);
 			}
 		}
 		catch (RuntimeException e) {

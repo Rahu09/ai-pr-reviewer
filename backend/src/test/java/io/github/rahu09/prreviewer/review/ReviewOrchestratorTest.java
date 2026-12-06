@@ -1,5 +1,7 @@
 package io.github.rahu09.prreviewer.review;
 
+import io.github.rahu09.prreviewer.knowledge.EvidenceSelector;
+import io.github.rahu09.prreviewer.knowledge.TestKnowledge;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -33,11 +35,11 @@ class ReviewOrchestratorTest {
 	private final List<String> promptsSeen = new ArrayList<>();
 
 	private ReviewOrchestrator orchestratorAnswering(java.util.function.Function<String, List<CandidateFinding>> model) {
-		ReviewGenerator generator = annotated -> {
+		ReviewGenerator generator = (annotated, _) -> {
 			promptsSeen.add(annotated);
 			return new GenerationResult(new CandidateFindings(model.apply(annotated)), "fake", "fake-model", "review-v2", 100, 10);
 		};
-		return new ReviewOrchestrator(generator, new FindingValidator(), LIMITS, runs);
+		return new ReviewOrchestrator(generator, new FindingValidator(), LIMITS, runs, EvidenceSelector.none(), TestKnowledge.PROPERTIES);
 	}
 
 	/** Plays a model that spots the line containing {@code needle} and returns the ID the prompt gave it. */

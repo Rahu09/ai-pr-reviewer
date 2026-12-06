@@ -1,5 +1,7 @@
 package io.github.rahu09.prreviewer.review.run;
 
+import io.github.rahu09.prreviewer.knowledge.EvidenceSelector;
+import io.github.rahu09.prreviewer.knowledge.TestKnowledge;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.rahu09.prreviewer.StubReviewGeneratorConfiguration;
@@ -37,8 +39,8 @@ class ReviewRunPublishPersistenceTest {
 	private final FixtureLoader fixtures = new FixtureLoader(new FixtureProperties("../evaluation/datasets"), JsonMapper.builder().build());
 
 	private UUID succeededRun() {
-		var orchestrator = new ReviewOrchestrator(_ -> new GenerationResult(new CandidateFindings(null), "fake", "fake-model", "review-v2", 1, 1),
-				new FindingValidator(), limits, runs);
+		var orchestrator = new ReviewOrchestrator((_, _) -> new GenerationResult(new CandidateFindings(null), "fake", "fake-model", "review-v2", 1, 1),
+				new FindingValidator(), limits, runs, EvidenceSelector.none(), TestKnowledge.PROPERTIES);
 		return orchestrator.review(fixtures.load("list-orders-unpaginated").snapshot(), RunSource.PR, null).runId();
 	}
 

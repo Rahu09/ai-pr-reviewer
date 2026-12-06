@@ -10,6 +10,7 @@ import io.github.rahu09.prreviewer.publishing.ValidationResult.Suppressed;
 import io.github.rahu09.prreviewer.review.model.CandidateFinding;
 import io.github.rahu09.prreviewer.review.model.Category;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class FindingValidatorTest {
@@ -33,6 +34,34 @@ class FindingValidatorTest {
 			assertThat(p.location()).isEqualTo(new AllowedLocation("L2", "A.java", 11, Side.RIGHT));
 			assertThat(p.category()).isEqualTo(Category.GUIDELINE);
 		});
+	}
+
+	@Test
+	void aMadeUpEvidenceRefSuppressesTheFinding() {
+		var cited = new CandidateFinding("L2", "GUIDELINE", "Unpaginated", "Returns all rows", "Paginate", "Test", List.of("E1", "E7"));
+
+		var results = validator.validate(List.of(cited), LOCATIONS, 5, Set.of("E1", "E2"));
+
+		assertThat(results).singleElement().isInstanceOfSatisfying(Suppressed.class,
+				s -> assertThat(s.reason()).contains("unknown evidence ref 'E7'"));
+	}
+
+	@Test
+	void anyEvidenceRefIsMadeUpWhenTheRunSuppliedNoEvidence() {
+		var cited = new CandidateFinding("L2", "GUIDELINE", "Unpaginated", "Returns all rows", "Paginate", "Test", List.of("E1"));
+
+		var results = validator.validate(List.of(cited), LOCATIONS, 5);
+
+		assertThat(results).singleElement().isInstanceOf(Suppressed.class);
+	}
+
+	@Test
+	void suppliedEvidenceRefsPassEvenWithBracketsOrLowercase() {
+		var cited = new CandidateFinding("L2", "GUIDELINE", "Unpaginated", "Returns all rows", "Paginate", "Test", List.of("[e1]", " E2 "));
+
+		var results = validator.validate(List.of(cited, finding("L3", "CORRECTNESS")), LOCATIONS, 5, Set.of("E1", "E2"));
+
+		assertThat(results).allSatisfy(r -> assertThat(r).isInstanceOf(Publishable.class));
 	}
 
 	@Test
