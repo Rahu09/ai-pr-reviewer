@@ -1,0 +1,21 @@
+{
+  "id": "add-item-unvalidated",
+  "family": "validation",
+  "kind": "buggy",
+  "sourceBranch": "feature/add-item-unvalidated",
+  "baseBranch": "main",
+  "headSha": "213d8c450d10329cbd534dfec94160dadfd70ce5",
+  "baseSha": "cbaaecbed41921053cf9452af9f99b76b4af0929",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/AddItemRequest.java",
+      "line": 5,
+      "category": "GUIDELINE",
+      "ruleId": "API-04",
+      "why": "AddItemRequest has no Bean Validation constraints and the controller (OrderController line 31) binds it without @Valid, so a negative unitPrice is accepted and lowers the order total; a blank sku or zero quantity becomes a 500. A comment on the controller line is the same finding."
+    }
+  ],
+  "expectedRuleIds": [
+    "API-04"
+  ]
+}

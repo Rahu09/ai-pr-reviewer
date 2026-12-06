@@ -1,0 +1,100 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..51f9325 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -9,6 +9,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	@ExceptionHandler(OrderStateException.class)
++	ProblemDetail conflict(OrderStateException e) {
++		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
++	}
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/Order.java b/src/main/java/io/github/rahu09/orderservice/order/Order.java
+index 9f96a40..4edcfa7 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/Order.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/Order.java
+@@ -20,6 +20,11 @@ public record Order(UUID id, String customerId, List<OrderItem> items, OrderStat
+ 		return items.stream().map(OrderItem::lineTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+ 	}
+ 
++	/** Ships the order. Only a PAID order can be shipped; any other status is rejected with OrderStateException. */
++	public Order ship() {
++		return new Order(id, customerId, items, OrderStatus.SHIPPED, createdAt);
++	}
++
+ 	public Order cancel() {
+ 		if (status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED) {
+ 			throw new OrderStateException("Order %s cannot be cancelled in status %s".formatted(id, status));
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+index 4b4f883..6255be3 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+@@ -27,6 +27,11 @@ public class OrderController {
+ 		return ResponseEntity.created(URI.create("/orders/" + order.id())).body(order);
+ 	}
+ 
++	@PostMapping("/{id}/ship")
++	public Order ship(@PathVariable UUID id) {
++		return service.ship(id);
++	}
++
+ 	@GetMapping("/{id}")
+ 	public Order get(@PathVariable UUID id) {
+ 		return service.get(id);
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..dcb0ff2 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -23,4 +23,9 @@ public class OrderService {
+ 	public Order get(UUID id) {
+ 		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+ 	}
++
++	/** Ships a paid order. The state check lives in {@link Order#ship()}, so an unpaid order is rejected with 409. */
++	public Order ship(UUID id) {
++		return repository.save(get(id).ship());
++	}
+ }
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/ShipOrderTest.java b/src/test/java/io/github/rahu09/orderservice/order/ShipOrderTest.java
+new file mode 100644
+index 0000000..8625d87
+--- /dev/null
++++ b/src/test/java/io/github/rahu09/orderservice/order/ShipOrderTest.java
+@@ -0,0 +1,32 @@
++package io.github.rahu09.orderservice.order;
++
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++import java.math.BigDecimal;
++import java.time.Instant;
++import java.util.List;
++import java.util.UUID;
++import org.junit.jupiter.api.Test;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.setup.MockMvcBuilders;
++
++class ShipOrderTest {
++
++	private final InMemoryOrderRepository repository = new InMemoryOrderRepository();
++	private final MockMvc mvc = MockMvcBuilders
++			.standaloneSetup(new OrderController(new OrderService(repository)))
++			.setControllerAdvice(new ApiExceptionHandler())
++			.build();
++
++	@Test
++	void shipsAPaidOrder() throws Exception {
++		Order paid = repository.save(new Order(UUID.randomUUID(), "c-1",
++				List.of(new OrderItem("sku-1", 1, new BigDecimal("5.00"))), OrderStatus.PAID, Instant.now()));
++
++		mvc.perform(post("/orders/" + paid.id() + "/ship"))
++				.andExpect(status().isOk())
++				.andExpect(jsonPath("$.status").value("SHIPPED"));
++	}
++}

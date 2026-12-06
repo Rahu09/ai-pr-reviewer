@@ -1,0 +1,21 @@
+{
+  "id": "latest-order-null",
+  "family": "null-handling",
+  "kind": "buggy",
+  "sourceBranch": "feature/latest-order-null",
+  "baseBranch": "main",
+  "headSha": "830c8a3a78f159e3a34825ee125168252882f4d3",
+  "baseSha": "cbaaecbed41921053cf9452af9f99b76b4af0929",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/OrderService.java",
+      "line": 29,
+      "category": "CORRECTNESS",
+      "ruleId": "COD-01",
+      "why": "findLatestByCustomer returns null (orElse(null), InMemoryOrderRepository line 31) for a customer without orders, so latest.id() throws NullPointerException and the endpoint answers 500 instead of 404. A comment on the repository line is the same finding."
+    }
+  ],
+  "expectedRuleIds": [
+    "COD-01"
+  ]
+}

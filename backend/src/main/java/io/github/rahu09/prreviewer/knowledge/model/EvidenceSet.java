@@ -1,0 +1,49 @@
+package io.github.rahu09.prreviewer.knowledge.model;
+
+import io.github.rahu09.prreviewer.review.RetrievalMode;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+/**
+ * The guideline context of one review: what vector search returned ({@code candidates}, for recall@k) and what was
+ * kept and given to the model ({@code passages}). An empty set is a valid outcome (PLAN §6 rule 4).
+ */
+public record EvidenceSet(RetrievalMode mode, String indexVersion, String query, List<RetrievedChunk> candidates, List<EvidencePassage> passages) {
+
+	public EvidenceSet {
+		Objects.requireNonNull(mode, "mode");
+		candidates = List.copyOf(candidates);
+		passages = List.copyOf(passages);
+	}
+
+	/** Variant A, or nothing to retrieve from. */
+	public static EvidenceSet none(RetrievalMode mode) {
+		return new EvidenceSet(mode, null, null, List.of(), List.of());
+	}
+
+	/** Numbers the kept chunks E1, E2 ... in rank order. */
+	public static EvidenceSet of(RetrievalMode mode, String indexVersion, String query, List<RetrievedChunk> candidates, List<RetrievedChunk> kept) {
+		List<EvidencePassage> passages = IntStream.range(0, kept.size())
+				.mapToObj(i -> new EvidencePassage("E" + (i + 1), kept.get(i)))
+				.toList();
+		return new EvidenceSet(mode, indexVersion, query, candidates, passages);
+	}
+
+	/** The only evidence IDs a finding may cite in this run. */
+	public Set<String> ids() {
+		return passages.stream().map(EvidencePassage::id).collect(Collectors.toUnmodifiableSet());
+	}
+
+	/** The evidence block of prompt review-v3. Guidelines come from the trusted base branch (ADR-0006). */
+	public String promptText() {
+		if (passages.isEmpty()) {
+			return "(no guideline passages were selected for this change)";
+		}
+		return passages.stream()
+				.map(p -> "[%s] %s (%s)\n%s".formatted(p.id(), p.chunk().heading(), p.chunk().sourcePath(), p.chunk().content()))
+				.collect(Collectors.joining("\n\n"));
+	}
+}

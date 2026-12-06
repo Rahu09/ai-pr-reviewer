@@ -1,0 +1,11 @@
+{
+  "id": "latest-order-optional",
+  "family": "null-handling",
+  "kind": "clean",
+  "sourceBranch": "clean/latest-order-optional",
+  "baseBranch": "main",
+  "headSha": "b53341f576c9895cd992cf77d8b86a7f89ceac9a",
+  "baseSha": "cbaaecbed41921053cf9452af9f99b76b4af0929",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

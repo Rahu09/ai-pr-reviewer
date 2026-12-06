@@ -1,0 +1,138 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/CustomerOrderController.java b/src/main/java/io/github/rahu09/orderservice/order/CustomerOrderController.java
+new file mode 100644
+index 0000000..658e8c6
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/CustomerOrderController.java
+@@ -0,0 +1,22 @@
++package io.github.rahu09.orderservice.order;
++
++import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.PathVariable;
++import org.springframework.web.bind.annotation.RequestMapping;
++import org.springframework.web.bind.annotation.RestController;
++
++@RestController
++@RequestMapping("/customers/{customerId}/orders")
++public class CustomerOrderController {
++
++	private final OrderService service;
++
++	public CustomerOrderController(OrderService service) {
++		this.service = service;
++	}
++
++	@GetMapping("/latest")
++	public OrderSummary latest(@PathVariable String customerId) {
++		return service.latestFor(customerId);
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/InMemoryOrderRepository.java b/src/main/java/io/github/rahu09/orderservice/order/InMemoryOrderRepository.java
+index b2a0aab..23d3095 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/InMemoryOrderRepository.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/InMemoryOrderRepository.java
+@@ -1,5 +1,6 @@
+ package io.github.rahu09.orderservice.order;
+ 
++import java.util.Comparator;
+ import java.util.Map;
+ import java.util.Optional;
+ import java.util.UUID;
+@@ -21,4 +22,12 @@ public class InMemoryOrderRepository implements OrderRepository {
+ 	public Optional<Order> findById(UUID id) {
+ 		return Optional.ofNullable(orders.get(id));
+ 	}
++
++	@Override
++	public Order findLatestByCustomer(String customerId) {
++		return orders.values().stream()
++				.filter(o -> o.customerId().equals(customerId))
++				.max(Comparator.comparing(Order::createdAt))
++				.orElse(null);
++	}
+ }
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderRepository.java b/src/main/java/io/github/rahu09/orderservice/order/OrderRepository.java
+index 1edde8f..b9c1c36 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderRepository.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderRepository.java
+@@ -8,4 +8,6 @@ public interface OrderRepository {
+ 	Order save(Order order);
+ 
+ 	Optional<Order> findById(UUID id);
++
++	Order findLatestByCustomer(String customerId);
+ }
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..19d8d09 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -23,4 +23,9 @@ public class OrderService {
+ 	public Order get(UUID id) {
+ 		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+ 	}
++
++	public OrderSummary latestFor(String customerId) {
++		Order latest = repository.findLatestByCustomer(customerId);
++		return new OrderSummary(latest.id(), latest.status(), latest.total());
++	}
+ }
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderSummary.java b/src/main/java/io/github/rahu09/orderservice/order/OrderSummary.java
+new file mode 100644
+index 0000000..2a732aa
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderSummary.java
+@@ -0,0 +1,18 @@
++package io.github.rahu09.orderservice.order;
++
++import java.math.BigDecimal;
++import java.util.Objects;
++import java.util.UUID;
++
++public record OrderSummary(UUID id, OrderStatus status, BigDecimal total) {
++
++	public OrderSummary {
++		Objects.requireNonNull(id, "id");
++		Objects.requireNonNull(status, "status");
++		Objects.requireNonNull(total, "total");
++	}
++
++	static OrderSummary of(Order order) {
++		return new OrderSummary(order.id(), order.status(), order.total());
++	}
++}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/CustomerOrderControllerTest.java b/src/test/java/io/github/rahu09/orderservice/order/CustomerOrderControllerTest.java
+new file mode 100644
+index 0000000..09311c8
+--- /dev/null
++++ b/src/test/java/io/github/rahu09/orderservice/order/CustomerOrderControllerTest.java
+@@ -0,0 +1,31 @@
++package io.github.rahu09.orderservice.order;
++
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++import java.math.BigDecimal;
++import java.util.List;
++import org.junit.jupiter.api.Test;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.setup.MockMvcBuilders;
++
++class CustomerOrderControllerTest {
++
++	private final OrderService service = new OrderService(new InMemoryOrderRepository());
++	private final MockMvc mvc = MockMvcBuilders
++			.standaloneSetup(new CustomerOrderController(service))
++			.setControllerAdvice(new ApiExceptionHandler())
++			.build();
++
++	@Test
++	void latestReturnsTheOrderOfThatCustomer() throws Exception {
++		service.create(new CreateOrderRequest("c-2", List.of(new CreateOrderRequest.Item("sku-1", 1, new BigDecimal("5.00")))));
++		Order newest = service.create(new CreateOrderRequest("c-1", List.of(new CreateOrderRequest.Item("sku-2", 2, new BigDecimal("3.00")))));
++
++		mvc.perform(get("/customers/c-1/orders/latest"))
++				.andExpect(status().isOk())
++				.andExpect(jsonPath("$.id").value(newest.id().toString()))
++				.andExpect(jsonPath("$.total").value(6.00));
++	}
++}

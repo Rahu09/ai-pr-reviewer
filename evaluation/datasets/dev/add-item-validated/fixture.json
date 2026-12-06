@@ -1,0 +1,11 @@
+{
+  "id": "add-item-validated",
+  "family": "validation",
+  "kind": "clean",
+  "sourceBranch": "clean/add-item-validated",
+  "baseBranch": "main",
+  "headSha": "5c0100a7485969594634f4a6e1cffc94eca32031",
+  "baseSha": "cbaaecbed41921053cf9452af9f99b76b4af0929",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

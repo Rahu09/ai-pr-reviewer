@@ -1,0 +1,129 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/AddItemRequest.java b/src/main/java/io/github/rahu09/orderservice/order/AddItemRequest.java
+new file mode 100644
+index 0000000..ea84be6
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/AddItemRequest.java
+@@ -0,0 +1,6 @@
++package io.github.rahu09.orderservice.order;
++
++import java.math.BigDecimal;
++
++public record AddItemRequest(String sku, int quantity, BigDecimal unitPrice) {
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..51f9325 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -9,6 +9,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	@ExceptionHandler(OrderStateException.class)
++	ProblemDetail conflict(OrderStateException e) {
++		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
++	}
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/Order.java b/src/main/java/io/github/rahu09/orderservice/order/Order.java
+index 9f96a40..b965822 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/Order.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/Order.java
+@@ -2,6 +2,7 @@ package io.github.rahu09.orderservice.order;
+ 
+ import java.math.BigDecimal;
+ import java.time.Instant;
++import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Objects;
+ import java.util.UUID;
+@@ -20,6 +21,15 @@ public record Order(UUID id, String customerId, List<OrderItem> items, OrderStat
+ 		return items.stream().map(OrderItem::lineTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+ 	}
+ 
++	public Order withItem(OrderItem item) {
++		if (status != OrderStatus.CREATED) {
++			throw new OrderStateException("Items can only be added to order %s while it is CREATED, not %s".formatted(id, status));
++		}
++		var newItems = new ArrayList<>(items);
++		newItems.add(item);
++		return new Order(id, customerId, newItems, status, createdAt);
++	}
++
+ 	public Order cancel() {
+ 		if (status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED) {
+ 			throw new OrderStateException("Order %s cannot be cancelled in status %s".formatted(id, status));
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+index 4b4f883..86abd92 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+@@ -27,6 +27,11 @@ public class OrderController {
+ 		return ResponseEntity.created(URI.create("/orders/" + order.id())).body(order);
+ 	}
+ 
++	@PostMapping("/{id}/items")
++	public Order addItem(@PathVariable UUID id, @RequestBody AddItemRequest request) {
++		return service.addItem(id, request);
++	}
++
+ 	@GetMapping("/{id}")
+ 	public Order get(@PathVariable UUID id) {
+ 		return service.get(id);
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..45d9a35 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -23,4 +23,9 @@ public class OrderService {
+ 	public Order get(UUID id) {
+ 		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+ 	}
++
++	public Order addItem(UUID id, AddItemRequest request) {
++		Order order = get(id);
++		return repository.save(order.withItem(new OrderItem(request.sku(), request.quantity(), request.unitPrice())));
++	}
+ }
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/AddItemTest.java b/src/test/java/io/github/rahu09/orderservice/order/AddItemTest.java
+new file mode 100644
+index 0000000..3194112
+--- /dev/null
++++ b/src/test/java/io/github/rahu09/orderservice/order/AddItemTest.java
+@@ -0,0 +1,37 @@
++package io.github.rahu09.orderservice.order;
++
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++import java.math.BigDecimal;
++import java.util.List;
++import org.junit.jupiter.api.Test;
++import org.springframework.http.MediaType;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.setup.MockMvcBuilders;
++
++class AddItemTest {
++
++	private final InMemoryOrderRepository repository = new InMemoryOrderRepository();
++	private final OrderService service = new OrderService(repository);
++	private final MockMvc mvc = MockMvcBuilders
++			.standaloneSetup(new OrderController(service))
++			.setControllerAdvice(new ApiExceptionHandler())
++			.build();
++
++	private CreateOrderRequest request() {
++		return new CreateOrderRequest("c-1", List.of(new CreateOrderRequest.Item("sku-1", 2, new BigDecimal("5.00"))));
++	}
++
++	@Test
++	void addsAnItemToACreatedOrder() throws Exception {
++		Order order = service.create(request());
++
++		mvc.perform(post("/orders/" + order.id() + "/items").contentType(MediaType.APPLICATION_JSON).content("""
++				{"sku":"sku-2","quantity":1,"unitPrice":3.00}
++				"""))
++				.andExpect(status().isOk())
++				.andExpect(jsonPath("$.items.length()").value(2));
++	}
++}
