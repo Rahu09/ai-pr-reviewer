@@ -1,6 +1,7 @@
 package io.github.rahu09.prreviewer.knowledge.model;
 
 import io.github.rahu09.prreviewer.review.RetrievalMode;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.util.List;
 
 /**
@@ -10,7 +11,8 @@ import java.util.List;
  */
 public record RetrievalSummary(RetrievalMode mode, String indexVersion, String query, List<Hit> candidates, List<Hit> selected) {
 
-	public record Hit(String evidenceId, String ruleId, String sourcePath, String heading, double similarity) {
+	/** {@code severity}: the rule's severity (ADR-0023); {@code null} for rules without one and runs stored before it. */
+	public record Hit(String evidenceId, String ruleId, String sourcePath, String heading, double similarity, Severity severity) {
 	}
 
 	public RetrievalSummary {
@@ -25,6 +27,6 @@ public record RetrievalSummary(RetrievalMode mode, String indexVersion, String q
 	}
 
 	private static Hit hit(String evidenceId, RetrievedChunk c) {
-		return new Hit(evidenceId, c.ruleId(), c.sourcePath(), c.heading(), Math.round(c.similarity() * 10_000) / 10_000.0);
+		return new Hit(evidenceId, c.ruleId(), c.sourcePath(), c.heading(), Math.round(c.similarity() * 10_000) / 10_000.0, c.severity());
 	}
 }

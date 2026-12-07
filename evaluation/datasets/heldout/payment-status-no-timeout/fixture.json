@@ -1,0 +1,22 @@
+{
+  "id": "payment-status-no-timeout",
+  "family": "outbound-http",
+  "kind": "buggy",
+  "sourceBranch": "feature/payment-status-no-timeout",
+  "baseBranch": "main",
+  "headSha": "aac936cdf072209d7de5ad503489da8b806efe23",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/PaymentStatusClient.java",
+      "line": 17,
+      "category": "GUIDELINE",
+      "ruleId": "ARC-05",
+      "why": "The payment client is built without connect or read timeouts, so when the payment service hangs every GET /orders/{id}/payment-status request thread waits indefinitely.",
+      "severity": "HIGH"
+    }
+  ],
+  "expectedRuleIds": [
+    "ARC-05"
+  ]
+}

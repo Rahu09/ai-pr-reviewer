@@ -7,6 +7,7 @@ import io.github.rahu09.prreviewer.context.DiffParser;
 import io.github.rahu09.prreviewer.context.budget.ContextBudget;
 import io.github.rahu09.prreviewer.context.location.AllowedLocation;
 import io.github.rahu09.prreviewer.context.location.AnnotatedDiff;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,15 +26,23 @@ class FixtureLineMappingTest {
 
 	private final FixtureLoader loader = new FixtureLoader(new FixtureProperties("../evaluation/datasets"), JsonMapper.builder().build());
 
-	/** Every fixture folder on disk, so a newly generated fixture is checked without editing this test. */
+	/** Every fixture folder on disk (dev and held out), so a newly generated fixture is checked without editing this test. */
 	static Stream<String> fixtureIds() throws IOException {
-		try (Stream<Path> dirs = Files.list(Path.of("../evaluation/datasets/dev"))) {
-			List<String> ids = dirs.filter(d -> Files.isRegularFile(d.resolve("fixture.json")))
+		List<String> dev = idsIn("dev");
+		assertThat(dev).as("dev fixtures").hasSizeGreaterThanOrEqualTo(20);
+		return Stream.concat(dev.stream(), idsIn("heldout").stream());
+	}
+
+	private static List<String> idsIn(String split) throws IOException {
+		Path folder = Path.of("../evaluation/datasets", split);
+		if (!Files.isDirectory(folder)) {
+			return List.of();
+		}
+		try (Stream<Path> dirs = Files.list(folder)) {
+			return dirs.filter(d -> Files.isRegularFile(d.resolve("fixture.json")))
 					.map(d -> d.getFileName().toString())
 					.sorted()
 					.toList();
-			assertThat(ids).as("dev fixtures").hasSizeGreaterThanOrEqualTo(10);
-			return ids.stream();
 		}
 	}
 
@@ -85,5 +94,7 @@ class FixtureLineMappingTest {
 		assertThat(fixture.meta().kind()).isIn("buggy", "clean");
 		assertThat(fixture.meta().kind().equals("clean")).isEqualTo(fixture.meta().expectedFindings().isEmpty());
 		assertThat(fixture.snapshot().headSha()).hasSize(40);
+		// ADR-0023: the answer key says how severe each expected finding is, so the evaluation can check the ordering.
+		assertThat(fixture.meta().expectedFindings()).allSatisfy(e -> assertThat(Severity.parse(e.severity())).isPresent());
 	}
 }

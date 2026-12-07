@@ -1,0 +1,22 @@
+{
+  "id": "cancel-notify-interrupt-swallowed",
+  "family": "interruption",
+  "kind": "buggy",
+  "sourceBranch": "feature/cancel-notify-interrupt-swallowed",
+  "baseBranch": "main",
+  "headSha": "497f8b8783d7d868c617fd33ed742652dd63b60a",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/CancellationNotifier.java",
+      "line": 31,
+      "category": "CORRECTNESS",
+      "ruleId": "ERR-06",
+      "why": "InterruptedException is caught, logged and the retry loop carries on: the interrupt flag is lost, so a shutdown or cancelled request keeps the thread sleeping and retrying.",
+      "severity": "MEDIUM"
+    }
+  ],
+  "expectedRuleIds": [
+    "ERR-06"
+  ]
+}

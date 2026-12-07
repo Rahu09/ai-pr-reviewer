@@ -28,6 +28,7 @@ import io.github.rahu09.prreviewer.review.model.FindingStatus;
 import io.github.rahu09.prreviewer.review.model.GenerationResult;
 import io.github.rahu09.prreviewer.review.model.RunSource;
 import io.github.rahu09.prreviewer.review.model.RunStatus;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -114,6 +115,22 @@ class ReviewRunPersistenceTest {
 		assertThat(findings.get(1).reason()).contains("L9999");
 		assertThat(findings.get(2).status()).isEqualTo(FindingStatus.SUPPRESSED);
 		assertThat(findings.get(2).category()).isEqualTo("security");
+	}
+
+	@Test
+	void theFinalAndTheModelsSeverityAreStored() {
+		var fixture = fixtures.load("list-orders-unpaginated");
+		var orchestrator = orchestratorWith((annotated, _) -> new GenerationResult(new CandidateFindings(List.of(
+				new CandidateFinding(idOfLineContaining(annotated, "List<Order> list()"), "GUIDELINE", "high", "Unbounded list", "Returns all",
+						"Paginate", "Test it", List.of()),
+				new CandidateFinding("", "CORRECTNESS", "urgent", "Cross-file", "Something", "", "", List.of()),
+				new CandidateFinding("L9999", "CORRECTNESS", "LOW", "Invented", "Made up", "", "", List.of()))),
+				"fake", "fake-model", "review-v4", 120, 30));
+
+		var findings = runs.findFindings(orchestrator.review(fixture.snapshot(), RunSource.FIXTURE, null).runId());
+
+		assertThat(findings).extracting(StoredFinding::severity).containsExactly(Severity.HIGH, Severity.MEDIUM, null);
+		assertThat(findings).extracting(StoredFinding::modelSeverity).containsExactly("high", "urgent", "LOW");
 	}
 
 	@Test

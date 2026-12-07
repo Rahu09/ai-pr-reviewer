@@ -1,0 +1,246 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..51f9325 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -9,6 +9,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	@ExceptionHandler(OrderStateException.class)
++	ProblemDetail conflict(OrderStateException e) {
++		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
++	}
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/CancellationNotifier.java b/src/main/java/io/github/rahu09/orderservice/order/CancellationNotifier.java
+new file mode 100644
+index 0000000..8a9a465
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/CancellationNotifier.java
+@@ -0,0 +1,38 @@
++package io.github.rahu09.orderservice.order;
++
++import java.time.Duration;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.stereotype.Component;
++
++/** Tells the customer that an order was cancelled, retrying a few times when the provider is unavailable. */
++@Component
++public class CancellationNotifier {
++
++	private static final Logger log = LoggerFactory.getLogger(CancellationNotifier.class);
++	private static final int ATTEMPTS = 3;
++	private static final Duration BACKOFF = Duration.ofMillis(200);
++
++	private final NotificationClient client;
++
++	public CancellationNotifier(NotificationClient client) {
++		this.client = client;
++	}
++
++	public void orderCancelled(Order order) {
++		for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
++			try {
++				client.send(order.customerId(), "Your order %s was cancelled.".formatted(order.id()));
++				return;
++			} catch (NotificationFailedException e) {
++				log.warn("Notification for order {} failed (attempt {} of {})", order.id(), attempt, ATTEMPTS);
++				try {
++					Thread.sleep(BACKOFF.multipliedBy(attempt));
++				} catch (InterruptedException interrupted) {
++					log.warn("Interrupted while waiting to retry the notification for order {}", order.id());
++				}
++			}
++		}
++		log.error("Giving up notifying the customer of order {}", order.id());
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/LoggingNotificationClient.java b/src/main/java/io/github/rahu09/orderservice/order/LoggingNotificationClient.java
+new file mode 100644
+index 0000000..f2928e7
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/LoggingNotificationClient.java
+@@ -0,0 +1,17 @@
++package io.github.rahu09.orderservice.order;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.stereotype.Component;
++
++/** Stand-in until the notification provider is integrated: logs that a message would be sent. */
++@Component
++public class LoggingNotificationClient implements NotificationClient {
++
++	private static final Logger log = LoggerFactory.getLogger(LoggingNotificationClient.class);
++
++	@Override
++	public void send(String customerId, String message) {
++		log.info("Notification sent ({} characters)", message.length());
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/NotificationClient.java b/src/main/java/io/github/rahu09/orderservice/order/NotificationClient.java
+new file mode 100644
+index 0000000..6d29543
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/NotificationClient.java
+@@ -0,0 +1,8 @@
++package io.github.rahu09.orderservice.order;
++
++/** Sends a message to a customer (e-mail or push, depending on the customer's settings). */
++public interface NotificationClient {
++
++	/** @throws NotificationFailedException when the provider is unavailable; the caller may retry */
++	void send(String customerId, String message);
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/NotificationFailedException.java b/src/main/java/io/github/rahu09/orderservice/order/NotificationFailedException.java
+new file mode 100644
+index 0000000..907b60e
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/NotificationFailedException.java
+@@ -0,0 +1,8 @@
++package io.github.rahu09.orderservice.order;
++
++public class NotificationFailedException extends RuntimeException {
++
++	public NotificationFailedException(String message) {
++		super(message);
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+index 4b4f883..56494fe 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+@@ -27,6 +27,11 @@ public class OrderController {
+ 		return ResponseEntity.created(URI.create("/orders/" + order.id())).body(order);
+ 	}
+ 
++	@PostMapping("/{id}/cancel")
++	public Order cancel(@PathVariable UUID id) {
++		return service.cancel(id);
++	}
++
+ 	@GetMapping("/{id}")
+ 	public Order get(@PathVariable UUID id) {
+ 		return service.get(id);
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..5e6fdd8 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -8,9 +8,11 @@ import org.springframework.stereotype.Service;
+ public class OrderService {
+ 
+ 	private final OrderRepository repository;
++	private final CancellationNotifier notifier;
+ 
+-	public OrderService(OrderRepository repository) {
++	public OrderService(OrderRepository repository, CancellationNotifier notifier) {
+ 		this.repository = repository;
++		this.notifier = notifier;
+ 	}
+ 
+ 	public Order create(CreateOrderRequest request) {
+@@ -20,6 +22,12 @@ public class OrderService {
+ 		return repository.save(new Order(UUID.randomUUID(), request.customerId(), items, OrderStatus.CREATED, Instant.now()));
+ 	}
+ 
++	public Order cancel(UUID id) {
++		Order cancelled = repository.save(get(id).cancel());
++		notifier.orderCancelled(cancelled);
++		return cancelled;
++	}
++
+ 	public Order get(UUID id) {
+ 		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+ 	}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/CancellationNotifierTest.java b/src/test/java/io/github/rahu09/orderservice/order/CancellationNotifierTest.java
+new file mode 100644
+index 0000000..a04ed9f
+--- /dev/null
++++ b/src/test/java/io/github/rahu09/orderservice/order/CancellationNotifierTest.java
+@@ -0,0 +1,43 @@
++package io.github.rahu09.orderservice.order;
++
++import static org.assertj.core.api.Assertions.assertThat;
++
++import java.math.BigDecimal;
++import java.time.Instant;
++import java.util.List;
++import java.util.UUID;
++import java.util.concurrent.atomic.AtomicInteger;
++import org.junit.jupiter.api.Test;
++
++class CancellationNotifierTest {
++
++	private final Order order = new Order(UUID.randomUUID(), "c-1", List.of(new OrderItem("sku-1", 1, new BigDecimal("5.00"))),
++			OrderStatus.CANCELLED, Instant.now());
++
++	@Test
++	void retriesUntilTheProviderAccepts() {
++		AtomicInteger calls = new AtomicInteger();
++		var notifier = new CancellationNotifier((_, _) -> {
++			if (calls.incrementAndGet() == 1) {
++				throw new NotificationFailedException("provider unavailable");
++			}
++		});
++
++		notifier.orderCancelled(order);
++
++		assertThat(calls).hasValue(2);
++	}
++
++	@Test
++	void givesUpAfterThreeAttempts() {
++		AtomicInteger calls = new AtomicInteger();
++		var notifier = new CancellationNotifier((_, _) -> {
++			calls.incrementAndGet();
++			throw new NotificationFailedException("provider unavailable");
++		});
++
++		notifier.orderCancelled(order);
++
++		assertThat(calls).hasValue(3);
++	}
++}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
+index 3a01c37..cbf4492 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
+@@ -15,7 +15,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+ class OrderControllerTest {
+ 
+ 	private final MockMvc mvc = MockMvcBuilders
+-			.standaloneSetup(new OrderController(new OrderService(new InMemoryOrderRepository())))
++			.standaloneSetup(new OrderController(new OrderService(new InMemoryOrderRepository(), new CancellationNotifier((_, _) -> { }))))
+ 			.setControllerAdvice(new ApiExceptionHandler())
+ 			.build();
+ 
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+index c7b2f7b..51c89ac 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
+ 
+ class OrderServiceTest {
+ 
+-	private final OrderService service = new OrderService(new InMemoryOrderRepository());
++	private final OrderService service = new OrderService(new InMemoryOrderRepository(), new CancellationNotifier((_, _) -> { }));
+ 
+ 	private CreateOrderRequest request() {
+ 		return new CreateOrderRequest("c-1", List.of(new CreateOrderRequest.Item("sku-1", 2, new BigDecimal("5.00"))));
+@@ -25,6 +25,13 @@ class OrderServiceTest {
+ 		assertThat(created.total()).isEqualByComparingTo("10.00");
+ 	}
+ 
++	@Test
++	void cancelsAnOrder() {
++		Order created = service.create(request());
++
++		assertThat(service.cancel(created.id()).status()).isEqualTo(OrderStatus.CANCELLED);
++	}
++
+ 	@Test
+ 	void unknownOrderIsNotFound() {
+ 		assertThatThrownBy(() -> service.get(UUID.randomUUID())).isInstanceOf(OrderNotFoundException.class);

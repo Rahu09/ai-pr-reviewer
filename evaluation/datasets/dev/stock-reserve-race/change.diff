@@ -1,0 +1,163 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..7b46fa3 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -9,6 +9,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	@ExceptionHandler(OutOfStockException.class)
++	ProblemDetail outOfStock(OutOfStockException e) {
++		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
++	}
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OutOfStockException.java b/src/main/java/io/github/rahu09/orderservice/order/OutOfStockException.java
+new file mode 100644
+index 0000000..38b1732
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/OutOfStockException.java
+@@ -0,0 +1,8 @@
++package io.github.rahu09.orderservice.order;
++
++public class OutOfStockException extends RuntimeException {
++
++	public OutOfStockException(String sku, int requested, int available) {
++		super("Cannot reserve %d of %s: only %d left".formatted(requested, sku, available));
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/StockChange.java b/src/main/java/io/github/rahu09/orderservice/order/StockChange.java
+new file mode 100644
+index 0000000..14dcf9a
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/StockChange.java
+@@ -0,0 +1,7 @@
++package io.github.rahu09.orderservice.order;
++
++import jakarta.validation.constraints.Positive;
++
++/** A number of units delivered to or reserved from stock. */
++public record StockChange(@Positive int quantity) {
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/StockController.java b/src/main/java/io/github/rahu09/orderservice/order/StockController.java
+new file mode 100644
+index 0000000..a80774c
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/StockController.java
+@@ -0,0 +1,35 @@
++package io.github.rahu09.orderservice.order;
++
++import jakarta.validation.Valid;
++import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.PathVariable;
++import org.springframework.web.bind.annotation.PostMapping;
++import org.springframework.web.bind.annotation.RequestBody;
++import org.springframework.web.bind.annotation.RequestMapping;
++import org.springframework.web.bind.annotation.RestController;
++
++@RestController
++@RequestMapping("/stock-levels")
++public class StockController {
++
++	private final StockService stock;
++
++	public StockController(StockService stock) {
++		this.stock = stock;
++	}
++
++	@GetMapping("/{sku}")
++	public StockLevel level(@PathVariable String sku) {
++		return stock.level(sku);
++	}
++
++	@PostMapping("/{sku}/restock")
++	public StockLevel restock(@PathVariable String sku, @Valid @RequestBody StockChange change) {
++		return stock.restock(sku, change.quantity());
++	}
++
++	@PostMapping("/{sku}/reserve")
++	public StockLevel reserve(@PathVariable String sku, @Valid @RequestBody StockChange change) {
++		return stock.reserve(sku, change.quantity());
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/StockLevel.java b/src/main/java/io/github/rahu09/orderservice/order/StockLevel.java
+new file mode 100644
+index 0000000..f8e7432
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/StockLevel.java
+@@ -0,0 +1,5 @@
++package io.github.rahu09.orderservice.order;
++
++/** Units of a SKU that can still be reserved. */
++public record StockLevel(String sku, int available) {
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/StockService.java b/src/main/java/io/github/rahu09/orderservice/order/StockService.java
+new file mode 100644
+index 0000000..03b5a50
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/StockService.java
+@@ -0,0 +1,30 @@
++package io.github.rahu09.orderservice.order;
++
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import org.springframework.stereotype.Service;
++
++/** Units on hand per SKU. Reservations are made while orders are placed, from many request threads at once. */
++@Service
++public class StockService {
++
++	private final Map<String, Integer> available = new ConcurrentHashMap<>();
++
++	public StockLevel restock(String sku, int quantity) {
++		return new StockLevel(sku, available.merge(sku, quantity, Integer::sum));
++	}
++
++	/** Takes {@code quantity} units of a SKU, or fails with {@link OutOfStockException} when fewer are left. */
++	public StockLevel reserve(String sku, int quantity) {
++		int left = available.getOrDefault(sku, 0);
++		if (left < quantity) {
++			throw new OutOfStockException(sku, quantity, left);
++		}
++		available.put(sku, left - quantity);
++		return new StockLevel(sku, left - quantity);
++	}
++
++	public StockLevel level(String sku) {
++		return new StockLevel(sku, available.getOrDefault(sku, 0));
++	}
++}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/StockServiceTest.java b/src/test/java/io/github/rahu09/orderservice/order/StockServiceTest.java
+new file mode 100644
+index 0000000..f6ccb05
+--- /dev/null
++++ b/src/test/java/io/github/rahu09/orderservice/order/StockServiceTest.java
+@@ -0,0 +1,26 @@
++package io.github.rahu09.orderservice.order;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.assertj.core.api.Assertions.assertThatThrownBy;
++
++import org.junit.jupiter.api.Test;
++
++class StockServiceTest {
++
++	private final StockService service = new StockService();
++
++	@Test
++	void reservingTakesUnitsFromStock() {
++		service.restock("sku-1", 5);
++
++		assertThat(service.reserve("sku-1", 3).available()).isEqualTo(2);
++	}
++
++	@Test
++	void reservingMoreThanIsLeftFails() {
++		service.restock("sku-1", 2);
++
++		assertThatThrownBy(() -> service.reserve("sku-1", 3)).isInstanceOf(OutOfStockException.class);
++		assertThat(service.level("sku-1").available()).isEqualTo(2);
++	}
++}

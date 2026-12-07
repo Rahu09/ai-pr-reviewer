@@ -12,7 +12,8 @@
       "line": 28,
       "category": "CORRECTNESS",
       "ruleId": "ERR-02",
-      "why": "OrderStateException is caught and swallowed, so cancelling a shipped order returns 200 with the unchanged order."
+      "why": "OrderStateException is caught and swallowed, so cancelling a shipped order returns 200 with the unchanged order.",
+      "severity": "HIGH"
     }
   ],
   "expectedRuleIds": [

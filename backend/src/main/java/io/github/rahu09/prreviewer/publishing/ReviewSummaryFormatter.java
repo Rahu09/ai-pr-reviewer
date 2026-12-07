@@ -2,11 +2,14 @@ package io.github.rahu09.prreviewer.publishing;
 
 import io.github.rahu09.prreviewer.review.ReviewConfig;
 import io.github.rahu09.prreviewer.review.model.FindingStatus;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import io.github.rahu09.prreviewer.review.run.ReviewRun;
 import io.github.rahu09.prreviewer.review.run.StoredFinding;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,10 +75,10 @@ final class ReviewSummaryFormatter {
 			out.append("No issues worth raising were found in the reviewed files.\n");
 		}
 		else if (inline) {
-			out.append("%d finding(s): %d inline, %d below.\n".formatted(shown, publishable.size(), summaryOnly.size()));
+			out.append("%d finding(s)%s: %d inline, %d below.\n".formatted(shown, bySeverity(findings), publishable.size(), summaryOnly.size()));
 		}
 		else {
-			out.append("%d finding(s), listed below because they could not be attached to lines.\n".formatted(shown));
+			out.append("%d finding(s)%s, listed below because they could not be attached to lines.\n".formatted(shown, bySeverity(findings)));
 		}
 		if (suppressed > 0) {
 			out.append("%d more finding(s) were dropped by validation (unknown or invalid location).\n".formatted(suppressed));
@@ -94,7 +97,10 @@ final class ReviewSummaryFormatter {
 			byFile.forEach((path, list) -> out.append("- %s: %d\n".formatted(code(path), list.size())));
 		}
 
-		List<StoredFinding> detailed = inline ? summaryOnly : Stream.concat(publishable.stream(), summaryOnly.stream()).toList();
+		// Most severe first (ADR-0023); the sort is stable, so the model's order stays within a severity.
+		List<StoredFinding> detailed = (inline ? summaryOnly.stream() : Stream.concat(publishable.stream(), summaryOnly.stream()))
+				.sorted(MOST_SEVERE_FIRST)
+				.toList();
 		if (!detailed.isEmpty()) {
 			out.append("\n### Findings\n");
 			detailed.forEach(f -> out.append("\n").append(detail(f, true)).append("\n"));
@@ -114,7 +120,8 @@ final class ReviewSummaryFormatter {
 	}
 
 	private static String detail(StoredFinding f, boolean withLocation) {
-		var out = new StringBuilder("**[%s] %s**".formatted(f.category(), safe(f.title())));
+		String label = f.severity() == null ? f.category() : f.severity() + " · " + f.category();
+		var out = new StringBuilder("**[%s] %s**".formatted(label, safe(f.title())));
 		if (withLocation && f.filePath() != null) {
 			out.append(" (%s)".formatted(code(f.filePath() + ":" + f.line())));
 		}
@@ -134,6 +141,20 @@ final class ReviewSummaryFormatter {
 	/** A zero-width space after {@code @} stops mentions; breaking {@code <!--} stops a forged marker. */
 	static String safe(String text) {
 		return text.replace("@", "@​").replace("<!--", "&lt;!--");
+	}
+
+	/** Findings stored without a severity (before review-v4) sort last. */
+	private static final Comparator<StoredFinding> MOST_SEVERE_FIRST =
+			Comparator.comparing(StoredFinding::severity, Comparator.nullsLast(Comparator.naturalOrder()));
+
+	/** " (1 high, 2 low)" over the findings shown, or "" when none has a severity. */
+	private static String bySeverity(List<StoredFinding> findings) {
+		Map<Severity, Long> counts = findings.stream()
+				.filter(f -> f.status() != FindingStatus.SUPPRESSED && f.severity() != null)
+				.collect(Collectors.groupingBy(StoredFinding::severity, () -> new EnumMap<>(Severity.class), Collectors.counting()));
+		return counts.isEmpty() ? "" : counts.entrySet().stream()
+				.map(e -> e.getValue() + " " + e.getKey().name().toLowerCase())
+				.collect(Collectors.joining(", ", " (", ")"));
 	}
 
 	private static List<StoredFinding> withStatus(List<StoredFinding> findings, FindingStatus status) {

@@ -1,0 +1,22 @@
+{
+  "id": "remove-item-foreach",
+  "family": "collection-modification",
+  "kind": "buggy",
+  "sourceBranch": "feature/remove-item-foreach",
+  "baseBranch": "main",
+  "headSha": "4870680142e901075cd6a52b287c7656880017d3",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/Order.java",
+      "line": 32,
+      "category": "CORRECTNESS",
+      "ruleId": "COD-07",
+      "why": "Removing from the list inside a for-each over it throws ConcurrentModificationException unless the removed line happens to be the second-to-last, so DELETE /orders/{id}/items/{sku} fails with 500 for most orders. The test removes the first of two lines, the one case that works.",
+      "severity": "HIGH"
+    }
+  ],
+  "expectedRuleIds": [
+    "COD-07"
+  ]
+}

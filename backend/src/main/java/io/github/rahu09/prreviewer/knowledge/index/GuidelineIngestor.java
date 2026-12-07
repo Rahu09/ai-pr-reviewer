@@ -59,7 +59,7 @@ public class GuidelineIngestor {
 
 	static String indexVersion(List<GuidelineChunk> chunks, String embeddingModel, String chunkerVersion) {
 		String key = chunks.stream()
-				.map(c -> c.sourcePath() + ":" + c.contentHash())
+				.map(c -> c.sourcePath() + ":" + c.contentHash() + (c.severity() == null ? "" : ":" + c.severity()))
 				.collect(Collectors.joining("\n", embeddingModel + "\n" + chunkerVersion + "\n", ""));
 		return GuidelineChunk.sha256(key).substring(0, 16);
 	}

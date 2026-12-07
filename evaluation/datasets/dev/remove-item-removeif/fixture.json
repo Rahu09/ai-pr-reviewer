@@ -1,0 +1,11 @@
+{
+  "id": "remove-item-removeif",
+  "family": "collection-modification",
+  "kind": "clean",
+  "sourceBranch": "clean/remove-item-removeif",
+  "baseBranch": "main",
+  "headSha": "0935a1444a4b946f7737db9d52c91156369c9c03",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

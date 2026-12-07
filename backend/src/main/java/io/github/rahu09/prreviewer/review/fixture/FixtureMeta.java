@@ -19,6 +19,7 @@ public record FixtureMeta(
 		expectedRuleIds = expectedRuleIds == null ? List.of() : List.copyOf(expectedRuleIds);
 	}
 
-	public record ExpectedFinding(String file, int line, String category, String ruleId, String why) {
+	/** {@code severity}: the severity a correct finding should have (ADR-0023); {@code null} in older fixtures. */
+	public record ExpectedFinding(String file, int line, String category, String ruleId, String why, String severity) {
 	}
 }

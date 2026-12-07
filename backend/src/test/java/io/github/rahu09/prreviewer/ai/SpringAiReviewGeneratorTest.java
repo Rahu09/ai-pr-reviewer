@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class SpringAiReviewGeneratorTest {
 
 	private static final String VALID = """
-			{"findings":[{"locationId":"L3","category":"GUIDELINE","title":"t","explanation":"e",
+			{"findings":[{"locationId":"L3","category":"GUIDELINE","severity":"HIGH","title":"t","explanation":"e",
 			"suggestedFix":"f","suggestedTest":"x"}]}
 			""";
 
@@ -27,7 +27,8 @@ class SpringAiReviewGeneratorTest {
 		assertThat(result.findings().findings().getFirst().locationId()).isEqualTo("L3");
 		assertThat(result.provider()).isEqualTo("google-genai");
 		assertThat(result.model()).isEqualTo("scripted-model");
-		assertThat(result.promptVersion()).isEqualTo("review-v3");
+		assertThat(result.findings().findings().getFirst().severity()).isEqualTo("HIGH");
+		assertThat(result.promptVersion()).isEqualTo("review-v4");
 		assertThat(result.inputTokens()).isEqualTo(120);
 		assertThat(result.outputTokens()).isEqualTo(30);
 	}

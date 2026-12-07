@@ -12,7 +12,8 @@
       "line": 5,
       "category": "GUIDELINE",
       "ruleId": "API-04",
-      "why": "AddItemRequest has no Bean Validation constraints and the controller (OrderController line 31) binds it without @Valid, so a negative unitPrice is accepted and lowers the order total; a blank sku or zero quantity becomes a 500. A comment on the controller line is the same finding."
+      "why": "AddItemRequest has no Bean Validation constraints and the controller (OrderController line 31) binds it without @Valid, so a negative unitPrice is accepted and lowers the order total; a blank sku or zero quantity becomes a 500. A comment on the controller line is the same finding.",
+      "severity": "HIGH"
     }
   ],
   "expectedRuleIds": [

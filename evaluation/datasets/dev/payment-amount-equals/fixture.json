@@ -1,0 +1,22 @@
+{
+  "id": "payment-amount-equals",
+  "family": "money-equality",
+  "kind": "buggy",
+  "sourceBranch": "feature/payment-amount-equals",
+  "baseBranch": "main",
+  "headSha": "099a050fd59b433350d5e28e6658ad0422dd25c7",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/Order.java",
+      "line": 28,
+      "category": "CORRECTNESS",
+      "ruleId": "COD-02",
+      "why": "The payment check compares BigDecimal with equals, which also compares the scale: a client paying 10.0 or 10 for a total of 10.00 gets 409 although the amount is right. The test only pays \"10.00\", so it passes.",
+      "severity": "HIGH"
+    }
+  ],
+  "expectedRuleIds": [
+    "COD-02"
+  ]
+}

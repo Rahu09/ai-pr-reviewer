@@ -1,0 +1,11 @@
+{
+  "id": "purchase-limit-unboxed",
+  "family": "boxed-equality",
+  "kind": "clean",
+  "sourceBranch": "clean/purchase-limit-unboxed",
+  "baseBranch": "main",
+  "headSha": "6d196415b41135191cb4a1cc39285f95ce350d62",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

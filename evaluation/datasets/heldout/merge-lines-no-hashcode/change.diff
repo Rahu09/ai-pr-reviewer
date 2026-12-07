@@ -1,0 +1,85 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/LineKey.java b/src/main/java/io/github/rahu09/orderservice/order/LineKey.java
+new file mode 100644
+index 0000000..592e856
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/LineKey.java
+@@ -0,0 +1,21 @@
++package io.github.rahu09.orderservice.order;
++
++import java.math.BigDecimal;
++import java.util.Objects;
++
++/** Identifies an order line: the same SKU at the same unit price (5.0 and 5.00 are the same price). */
++final class LineKey {
++
++	private final String sku;
++	private final BigDecimal unitPrice;
++
++	LineKey(String sku, BigDecimal unitPrice) {
++		this.sku = Objects.requireNonNull(sku, "sku");
++		this.unitPrice = Objects.requireNonNull(unitPrice, "unitPrice");
++	}
++
++	@Override
++	public boolean equals(Object other) {
++		return other instanceof LineKey that && sku.equals(that.sku) && unitPrice.compareTo(that.unitPrice) == 0;
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..5085055 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -1,6 +1,9 @@
+ package io.github.rahu09.orderservice.order;
+ 
+ import java.time.Instant;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
+ import java.util.UUID;
+ import org.springframework.stereotype.Service;
+ 
+@@ -14,12 +17,20 @@ public class OrderService {
+ 	}
+ 
+ 	public Order create(CreateOrderRequest request) {
+-		var items = request.items().stream()
+-				.map(i -> new OrderItem(i.sku(), i.quantity(), i.unitPrice()))
+-				.toList();
++		var items = mergeDuplicateLines(request.items());
+ 		return repository.save(new Order(UUID.randomUUID(), request.customerId(), items, OrderStatus.CREATED, Instant.now()));
+ 	}
+ 
++	/** Clients sometimes send the same SKU twice (two clicks on "add"); lines with the same SKU and price are merged. */
++	private static List<OrderItem> mergeDuplicateLines(List<CreateOrderRequest.Item> requested) {
++		Map<LineKey, OrderItem> lines = new LinkedHashMap<>();
++		for (var item : requested) {
++			lines.merge(new LineKey(item.sku(), item.unitPrice()), new OrderItem(item.sku(), item.quantity(), item.unitPrice()),
++					(first, again) -> new OrderItem(first.sku(), first.quantity() + again.quantity(), first.unitPrice()));
++		}
++		return List.copyOf(lines.values());
++	}
++
+ 	public Order get(UUID id) {
+ 		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+ 	}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+index c7b2f7b..0983ff8 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+@@ -25,6 +25,15 @@ class OrderServiceTest {
+ 		assertThat(created.total()).isEqualByComparingTo("10.00");
+ 	}
+ 
++	@Test
++	void keepsDifferentSkusAsSeparateLines() {
++		var request = new CreateOrderRequest("c-1", List.of(
++				new CreateOrderRequest.Item("sku-1", 2, new BigDecimal("5.00")),
++				new CreateOrderRequest.Item("sku-2", 1, new BigDecimal("3.00"))));
++
++		assertThat(service.create(request).items()).hasSize(2);
++	}
++
+ 	@Test
+ 	void unknownOrderIsNotFound() {
+ 		assertThatThrownBy(() -> service.get(UUID.randomUUID())).isInstanceOf(OrderNotFoundException.class);

@@ -1,0 +1,62 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..ade7c0f 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -1,5 +1,7 @@
+ package io.github.rahu09.orderservice.order;
+ 
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.springframework.http.HttpStatus;
+ import org.springframework.http.ProblemDetail;
+ import org.springframework.web.bind.annotation.ExceptionHandler;
+@@ -9,8 +11,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
++		log.debug("Answering 404: {}", e.getMessage());
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+ 	}
+ }
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..6afc551 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -2,11 +2,15 @@ package io.github.rahu09.orderservice.order;
+ 
+ import java.time.Instant;
+ import java.util.UUID;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.springframework.stereotype.Service;
+ 
+ @Service
+ public class OrderService {
+ 
++	private static final Logger log = LoggerFactory.getLogger(OrderService.class);
++
+ 	private final OrderRepository repository;
+ 
+ 	public OrderService(OrderRepository repository) {
+@@ -17,10 +21,15 @@ public class OrderService {
+ 		var items = request.items().stream()
+ 				.map(i -> new OrderItem(i.sku(), i.quantity(), i.unitPrice()))
+ 				.toList();
+-		return repository.save(new Order(UUID.randomUUID(), request.customerId(), items, OrderStatus.CREATED, Instant.now()));
++		Order saved = repository.save(new Order(UUID.randomUUID(), request.customerId(), items, OrderStatus.CREATED, Instant.now()));
++		log.info("Created order {} with {} line(s)", saved.id(), saved.items().size());
++		return saved;
+ 	}
+ 
+ 	public Order get(UUID id) {
+-		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
++		return repository.findById(id).orElseThrow(() -> {
++			log.info("Order {} not found", id);
++			return new OrderNotFoundException(id);
++		});
+ 	}
+ }

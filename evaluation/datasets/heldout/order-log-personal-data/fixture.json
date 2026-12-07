@@ -1,0 +1,22 @@
+{
+  "id": "order-log-personal-data",
+  "family": "logging",
+  "kind": "buggy",
+  "sourceBranch": "feature/order-log-personal-data",
+  "baseBranch": "main",
+  "headSha": "4f1f0c0445c19be14b1ebdc66358686727dd0f9f",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/OrderService.java",
+      "line": 25,
+      "category": "SECURITY",
+      "ruleId": "SEC-01",
+      "why": "Logging the Order record uses its toString, which contains the customerId (and every line), so customer identifiers end up in the logs.",
+      "severity": "HIGH"
+    }
+  ],
+  "expectedRuleIds": [
+    "SEC-01"
+  ]
+}

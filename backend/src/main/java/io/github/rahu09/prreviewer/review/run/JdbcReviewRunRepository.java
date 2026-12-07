@@ -14,6 +14,7 @@ import io.github.rahu09.prreviewer.review.model.FindingStatus;
 import io.github.rahu09.prreviewer.review.model.GenerationResult;
 import io.github.rahu09.prreviewer.review.model.RunSource;
 import io.github.rahu09.prreviewer.review.model.RunStatus;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -164,7 +165,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 	public List<StoredFinding> findFindings(UUID runId) {
 		return jdbc.sql("""
 				SELECT id, run_id, position, location_id, file_path, line, side, category, title, explanation,
-				       suggested_fix, suggested_test, status, reason
+				       suggested_fix, suggested_test, status, reason, severity, model_severity
 				FROM review_findings
 				WHERE run_id = :runId
 				ORDER BY position
@@ -178,21 +179,23 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 	private void insertFinding(UUID runId, int position, ValidationResult result) {
 		var f = result.finding();
 		StoredFinding row = switch (result) {
-			case Publishable(_, var category, var loc) -> new StoredFinding(UUID.randomUUID(), runId, position, loc.id(),
+			case Publishable(_, var category, var severity, var loc) -> new StoredFinding(UUID.randomUUID(), runId, position, loc.id(),
 					loc.path(), loc.line(), loc.side().name(), category.name(), f.title(), f.explanation(),
-					f.suggestedFix(), f.suggestedTest(), FindingStatus.PUBLISHABLE, null);
-			case SummaryOnly(_, var category, var reason) -> new StoredFinding(UUID.randomUUID(), runId, position, f.locationId(),
+					f.suggestedFix(), f.suggestedTest(), FindingStatus.PUBLISHABLE, null, severity, f.severity());
+			case SummaryOnly(_, var category, var severity, var reason) -> new StoredFinding(UUID.randomUUID(), runId, position, f.locationId(),
 					null, null, null, category.name(), f.title(), f.explanation(),
-					f.suggestedFix(), f.suggestedTest(), FindingStatus.SUMMARY_ONLY, reason);
+					f.suggestedFix(), f.suggestedTest(), FindingStatus.SUMMARY_ONLY, reason, severity, f.severity());
 			case Suppressed(_, var reason) -> new StoredFinding(UUID.randomUUID(), runId, position, f.locationId(),
 					null, null, null, f.category(), f.title(), f.explanation(),
-					f.suggestedFix(), f.suggestedTest(), FindingStatus.SUPPRESSED, reason);
+					f.suggestedFix(), f.suggestedTest(), FindingStatus.SUPPRESSED, reason, null, f.severity());
 		};
 		jdbc.sql("""
 				INSERT INTO review_findings (id, run_id, position, location_id, file_path, line, side, category, title,
-				                             explanation, suggested_fix, suggested_test, status, reason, evidence_refs)
+				                             explanation, suggested_fix, suggested_test, status, reason, evidence_refs,
+				                             severity, model_severity)
 				VALUES (:id, :runId, :position, :locationId, :filePath, :line, :side, :category, :title,
-				        :explanation, :suggestedFix, :suggestedTest, :status, :reason, CAST(:evidenceRefs AS jsonb))
+				        :explanation, :suggestedFix, :suggestedTest, :status, :reason, CAST(:evidenceRefs AS jsonb),
+				        :severity, :modelSeverity)
 				""")
 				.param("id", row.id())
 				.param("runId", row.runId())
@@ -209,6 +212,8 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				.param("status", row.status().name())
 				.param("reason", row.reason())
 				.param("evidenceRefs", toJson(f.evidenceRefs()))
+				.param("severity", row.severity() == null ? null : row.severity().name())
+				.param("modelSeverity", row.modelSeverity())
 				.update();
 	}
 
@@ -257,7 +262,9 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				rs.getString("suggested_fix"),
 				rs.getString("suggested_test"),
 				FindingStatus.valueOf(rs.getString("status")),
-				rs.getString("reason"));
+				rs.getString("reason"),
+				Severity.parse(rs.getString("severity")).orElse(null),
+				rs.getString("model_severity"));
 	}
 
 	private String toJson(Object value) {

@@ -1,0 +1,22 @@
+{
+  "id": "stock-reserve-race",
+  "family": "shared-state",
+  "kind": "buggy",
+  "sourceBranch": "feature/stock-reserve-race",
+  "baseBranch": "main",
+  "headSha": "d2867b3f7a7e7cddc0e3e98dd235f973c59fd185",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/StockService.java",
+      "line": 23,
+      "category": "CORRECTNESS",
+      "ruleId": "CON-01",
+      "why": "reserve reads the level with getOrDefault, checks it, then puts the new value: two concurrent reservations both see the same level and both succeed, so stock is oversold (lost update) even on a ConcurrentHashMap. A comment on the getOrDefault line is the same finding.",
+      "severity": "HIGH"
+    }
+  ],
+  "expectedRuleIds": [
+    "CON-01"
+  ]
+}

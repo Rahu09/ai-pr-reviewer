@@ -1,0 +1,22 @@
+{
+  "id": "merge-lines-no-hashcode",
+  "family": "line-merging",
+  "kind": "buggy",
+  "sourceBranch": "feature/merge-lines-no-hashcode",
+  "baseBranch": "main",
+  "headSha": "f796446a9ffda1b14deb8ef9328459122fda627b",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/LineKey.java",
+      "line": 7,
+      "category": "CORRECTNESS",
+      "ruleId": "ARC-02",
+      "severity": "MEDIUM",
+      "why": "LineKey overrides equals but not hashCode, so two equal keys land in different HashMap buckets and duplicate lines are never merged. A record (ARC-02) would have generated both. A comment on the equals method is the same finding."
+    }
+  ],
+  "expectedRuleIds": [
+    "ARC-02"
+  ]
+}

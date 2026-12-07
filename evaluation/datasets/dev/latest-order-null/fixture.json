@@ -12,7 +12,8 @@
       "line": 29,
       "category": "CORRECTNESS",
       "ruleId": "COD-01",
-      "why": "findLatestByCustomer returns null (orElse(null), InMemoryOrderRepository line 31) for a customer without orders, so latest.id() throws NullPointerException and the endpoint answers 500 instead of 404. A comment on the repository line is the same finding."
+      "why": "findLatestByCustomer returns null (orElse(null), InMemoryOrderRepository line 31) for a customer without orders, so latest.id() throws NullPointerException and the endpoint answers 500 instead of 404. A comment on the repository line is the same finding.",
+      "severity": "MEDIUM"
     }
   ],
   "expectedRuleIds": [

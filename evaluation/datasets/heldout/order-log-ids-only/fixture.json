@@ -1,0 +1,11 @@
+{
+  "id": "order-log-ids-only",
+  "family": "logging",
+  "kind": "clean",
+  "sourceBranch": "clean/order-log-ids-only",
+  "baseBranch": "main",
+  "headSha": "f65f63a319dbf7aa87dea137deef3ef67e0cb696",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

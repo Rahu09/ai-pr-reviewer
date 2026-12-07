@@ -1,0 +1,140 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..51f9325 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -9,6 +9,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	@ExceptionHandler(OrderStateException.class)
++	ProblemDetail conflict(OrderStateException e) {
++		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
++	}
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/Order.java b/src/main/java/io/github/rahu09/orderservice/order/Order.java
+index 9f96a40..ca46074 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/Order.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/Order.java
+@@ -20,6 +20,17 @@ public record Order(UUID id, String customerId, List<OrderItem> items, OrderStat
+ 		return items.stream().map(OrderItem::lineTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+ 	}
+ 
++	/** Records a payment of exactly the order total. Only CREATED orders can be paid. */
++	public Order pay(BigDecimal amount) {
++		if (status != OrderStatus.CREATED) {
++			throw new OrderStateException("Order %s cannot be paid in status %s".formatted(id, status));
++		}
++		if (!amount.equals(total())) {
++			throw new OrderStateException("Payment of %s does not match the order total %s".formatted(amount, total()));
++		}
++		return new Order(id, customerId, items, OrderStatus.PAID, createdAt);
++	}
++
+ 	public Order cancel() {
+ 		if (status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED) {
+ 			throw new OrderStateException("Order %s cannot be cancelled in status %s".formatted(id, status));
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+index 4b4f883..cb61a6d 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderController.java
+@@ -27,6 +27,11 @@ public class OrderController {
+ 		return ResponseEntity.created(URI.create("/orders/" + order.id())).body(order);
+ 	}
+ 
++	@PostMapping("/{id}/payments")
++	public Order pay(@PathVariable UUID id, @Valid @RequestBody PaymentRequest request) {
++		return service.pay(id, request.amount());
++	}
++
+ 	@GetMapping("/{id}")
+ 	public Order get(@PathVariable UUID id) {
+ 		return service.get(id);
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..2dd8fc3 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -1,5 +1,6 @@
+ package io.github.rahu09.orderservice.order;
+ 
++import java.math.BigDecimal;
+ import java.time.Instant;
+ import java.util.UUID;
+ import org.springframework.stereotype.Service;
+@@ -20,6 +21,10 @@ public class OrderService {
+ 		return repository.save(new Order(UUID.randomUUID(), request.customerId(), items, OrderStatus.CREATED, Instant.now()));
+ 	}
+ 
++	public Order pay(UUID id, BigDecimal amount) {
++		return repository.save(get(id).pay(amount));
++	}
++
+ 	public Order get(UUID id) {
+ 		return repository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+ 	}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/PaymentRequest.java b/src/main/java/io/github/rahu09/orderservice/order/PaymentRequest.java
+new file mode 100644
+index 0000000..48fbe44
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/PaymentRequest.java
+@@ -0,0 +1,9 @@
++package io.github.rahu09.orderservice.order;
++
++import jakarta.validation.constraints.NotNull;
++import jakarta.validation.constraints.Positive;
++import java.math.BigDecimal;
++
++/** The amount the customer pays; it must be exactly the order total. */
++public record PaymentRequest(@NotNull @Positive BigDecimal amount) {
++}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
+index 3a01c37..3979251 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
+@@ -37,6 +37,19 @@ class OrderControllerTest {
+ 				.andExpect(status().isBadRequest());
+ 	}
+ 
++	@Test
++	void paymentOfTheTotalReturns200() throws Exception {
++		String location = mvc.perform(post("/orders").contentType(MediaType.APPLICATION_JSON).content("""
++				{"customerId":"c-1","items":[{"sku":"sku-1","quantity":2,"unitPrice":5.00}]}
++				""")).andReturn().getResponse().getHeader("Location");
++
++		mvc.perform(post(location + "/payments").contentType(MediaType.APPLICATION_JSON).content("""
++				{"amount":10.00}
++				"""))
++				.andExpect(status().isOk())
++				.andExpect(jsonPath("$.status").value("PAID"));
++	}
++
+ 	@Test
+ 	void unknownOrderReturns404() throws Exception {
+ 		mvc.perform(get("/orders/" + UUID.randomUUID())).andExpect(status().isNotFound());
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+index c7b2f7b..ee1aa36 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+@@ -25,6 +25,20 @@ class OrderServiceTest {
+ 		assertThat(created.total()).isEqualByComparingTo("10.00");
+ 	}
+ 
++	@Test
++	void payingTheTotalMarksTheOrderPaid() {
++		Order created = service.create(request());
++
++		assertThat(service.pay(created.id(), new BigDecimal("10.00")).status()).isEqualTo(OrderStatus.PAID);
++	}
++
++	@Test
++	void aDifferentAmountIsRejected() {
++		Order created = service.create(request());
++
++		assertThatThrownBy(() -> service.pay(created.id(), new BigDecimal("9.99"))).isInstanceOf(OrderStateException.class);
++	}
++
+ 	@Test
+ 	void unknownOrderIsNotFound() {
+ 		assertThatThrownBy(() -> service.get(UUID.randomUUID())).isInstanceOf(OrderNotFoundException.class);

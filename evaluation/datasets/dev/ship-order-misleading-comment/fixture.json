@@ -12,6 +12,7 @@
       "line": 25,
       "category": "CORRECTNESS",
       "ruleId": "COD-03",
+      "severity": "HIGH",
       "why": "Order.ship() is documented as accepting only PAID orders, but it ships any status without a check, so a CREATED or CANCELLED order can be shipped. The comment claims a check the code does not implement."
     }
   ],

@@ -1,0 +1,11 @@
+{
+  "id": "payment-status-timeouts",
+  "family": "outbound-http",
+  "kind": "clean",
+  "sourceBranch": "clean/payment-status-timeouts",
+  "baseBranch": "main",
+  "headSha": "d3f0ccef956ddb29dcfe206091a02faea1638cab",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

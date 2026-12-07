@@ -40,6 +40,8 @@ public record ReviewReport(
 			Integer line,
 			String side,
 			String category,
+			String severity,
+			String modelSeverity,
 			String title,
 			String explanation,
 			String suggestedFix,
@@ -57,12 +59,12 @@ public record ReviewReport(
 
 	private static FindingView view(ValidationResult result) {
 		return switch (result) {
-			case Publishable(var f, var category, var loc) -> new FindingView("PUBLISHABLE", null, loc.id(), loc.path(),
-					loc.line(), loc.side().name(), category.name(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
-			case SummaryOnly(var f, var category, var reason) -> new FindingView("SUMMARY_ONLY", reason, f.locationId(), null,
-					null, null, category.name(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
+			case Publishable(var f, var category, var severity, var loc) -> new FindingView("PUBLISHABLE", null, loc.id(), loc.path(),
+					loc.line(), loc.side().name(), category.name(), severity.name(), f.severity(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
+			case SummaryOnly(var f, var category, var severity, var reason) -> new FindingView("SUMMARY_ONLY", reason, f.locationId(), null,
+					null, null, category.name(), severity.name(), f.severity(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
 			case Suppressed(var f, var reason) -> new FindingView("SUPPRESSED", reason, f.locationId(), null,
-					null, null, f.category(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
+					null, null, f.category(), null, f.severity(), f.title(), f.explanation(), f.suggestedFix(), f.suggestedTest(), f.evidenceRefs());
 		};
 	}
 }

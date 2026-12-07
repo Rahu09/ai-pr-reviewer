@@ -29,7 +29,7 @@ import tools.jackson.core.JacksonException;
 @ConditionalOnExpression("'${spring.ai.model.chat:none}' != 'none'")
 public class SpringAiReviewGenerator implements ReviewGenerator {
 
-	static final String PROMPT_VERSION = "review-v3";
+	static final String PROMPT_VERSION = "review-v4"; // v4: severity per finding, at most 8 (ADR-0023)
 	private static final int MAX_ATTEMPTS = 2;
 	private static final Logger log = LoggerFactory.getLogger(SpringAiReviewGenerator.class);
 

@@ -1,0 +1,11 @@
+{
+  "id": "cancel-notify-interrupt-restored",
+  "family": "interruption",
+  "kind": "clean",
+  "sourceBranch": "clean/cancel-notify-interrupt-restored",
+  "baseBranch": "main",
+  "headSha": "343af21d5dcbe66c747817607c3e16d4c4defe17",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

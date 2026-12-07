@@ -66,9 +66,10 @@ reviewer:
   # Guideline RAG (Chunk 8). mode: NONE | SIMILARITY | JEV (Chunk 9); dry runs can override it per request (evaluation variants).
   # similarity-threshold: tuned on the dev fixtures (journal 08). A noise floor just under the lowest relevant
   # similarity seen (0.227); relevant and unrelated rules overlap, so it cannot separate them.
-  # keep stays 3 (ADR-0006).
+  # keep stays 3 (ADR-0006). Default JEV since ADR-0022 (full evaluation, docs/evaluation.md); any Jev failure or a
+  # missing key falls back to SIMILARITY. RETRIEVAL_MODE=SIMILARITY in .env switches Jev off.
   knowledge:
-    mode: ${RETRIEVAL_MODE:SIMILARITY}
+    mode: ${RETRIEVAL_MODE:JEV}
     similarity-threshold: 0.20
     candidates: 8
     keep: 3

@@ -1,0 +1,162 @@
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+index 103cb47..7e39fdc 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/ApiExceptionHandler.java
+@@ -9,6 +9,11 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
+ @RestControllerAdvice
+ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+ 
++	@ExceptionHandler(PurchaseLimitException.class)
++	ProblemDetail limitReached(PurchaseLimitException e) {
++		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
++	}
++
+ 	@ExceptionHandler(OrderNotFoundException.class)
+ 	ProblemDetail notFound(OrderNotFoundException e) {
+ 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+index 3accffe..06940e9 100644
+--- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
++++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
+@@ -8,12 +8,16 @@ import org.springframework.stereotype.Service;
+ public class OrderService {
+ 
+ 	private final OrderRepository repository;
++	private final PurchaseLimits limits;
+ 
+-	public OrderService(OrderRepository repository) {
++	public OrderService(OrderRepository repository, PurchaseLimits limits) {
+ 		this.repository = repository;
++		this.limits = limits;
+ 	}
+ 
+ 	public Order create(CreateOrderRequest request) {
++		request.items().stream().map(CreateOrderRequest.Item::sku).distinct()
++				.forEach(sku -> limits.claim(request.customerId(), sku));
+ 		var items = request.items().stream()
+ 				.map(i -> new OrderItem(i.sku(), i.quantity(), i.unitPrice()))
+ 				.toList();
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimitException.java b/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimitException.java
+new file mode 100644
+index 0000000..5c18186
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimitException.java
+@@ -0,0 +1,8 @@
++package io.github.rahu09.orderservice.order;
++
++public class PurchaseLimitException extends RuntimeException {
++
++	public PurchaseLimitException(String sku, int max) {
++		super("A customer can order %s at most %d times".formatted(sku, max));
++	}
++}
+diff --git a/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java b/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java
+new file mode 100644
+index 0000000..0f185ba
+--- /dev/null
++++ b/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java
+@@ -0,0 +1,31 @@
++package io.github.rahu09.orderservice.order;
++
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import org.springframework.stereotype.Component;
++
++/** Some SKUs can be ordered only a limited number of times per customer (free samples, the yearly daily box). */
++@Component
++public class PurchaseLimits {
++
++	private static final Map<String, Integer> MAX_ORDERS_PER_CUSTOMER = Map.of(
++			"sku-free-sample", 1,
++			"sku-daily-box", 365);
++
++	private final Map<String, Integer> ordersPlaced = new ConcurrentHashMap<>();
++
++	/** Counts one more order of {@code sku} for the customer, or fails when the customer has reached the limit. */
++	public void claim(String customerId, String sku) {
++		Integer max = MAX_ORDERS_PER_CUSTOMER.get(sku);
++		if (max == null) {
++			return;
++		}
++		ordersPlaced.compute(customerId + "/" + sku, (_, placed) -> {
++			Integer count = placed == null ? 0 : placed;
++			if (count == max) {
++				throw new PurchaseLimitException(sku, max);
++			}
++			return count + 1;
++		});
++	}
++}
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
+index 3a01c37..2be21fb 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
+@@ -15,7 +15,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+ class OrderControllerTest {
+ 
+ 	private final MockMvc mvc = MockMvcBuilders
+-			.standaloneSetup(new OrderController(new OrderService(new InMemoryOrderRepository())))
++			.standaloneSetup(new OrderController(new OrderService(new InMemoryOrderRepository(), new PurchaseLimits())))
+ 			.setControllerAdvice(new ApiExceptionHandler())
+ 			.build();
+ 
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+index c7b2f7b..243f1b3 100644
+--- a/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
++++ b/src/test/java/io/github/rahu09/orderservice/order/OrderServiceTest.java
+@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
+ 
+ class OrderServiceTest {
+ 
+-	private final OrderService service = new OrderService(new InMemoryOrderRepository());
++	private final OrderService service = new OrderService(new InMemoryOrderRepository(), new PurchaseLimits());
+ 
+ 	private CreateOrderRequest request() {
+ 		return new CreateOrderRequest("c-1", List.of(new CreateOrderRequest.Item("sku-1", 2, new BigDecimal("5.00"))));
+@@ -25,6 +25,14 @@ class OrderServiceTest {
+ 		assertThat(created.total()).isEqualByComparingTo("10.00");
+ 	}
+ 
++	@Test
++	void aFreeSampleCanBeOrderedOnce() {
++		var sample = new CreateOrderRequest("c-1", List.of(new CreateOrderRequest.Item("sku-free-sample", 1, new BigDecimal("0.01"))));
++		service.create(sample);
++
++		assertThatThrownBy(() -> service.create(sample)).isInstanceOf(PurchaseLimitException.class);
++	}
++
+ 	@Test
+ 	void unknownOrderIsNotFound() {
+ 		assertThatThrownBy(() -> service.get(UUID.randomUUID())).isInstanceOf(OrderNotFoundException.class);
+diff --git a/src/test/java/io/github/rahu09/orderservice/order/PurchaseLimitsTest.java b/src/test/java/io/github/rahu09/orderservice/order/PurchaseLimitsTest.java
+new file mode 100644
+index 0000000..f1e7b5a
+--- /dev/null
++++ b/src/test/java/io/github/rahu09/orderservice/order/PurchaseLimitsTest.java
+@@ -0,0 +1,26 @@
++package io.github.rahu09.orderservice.order;
++
++import static org.assertj.core.api.Assertions.assertThatCode;
++import static org.assertj.core.api.Assertions.assertThatThrownBy;
++
++import org.junit.jupiter.api.Test;
++
++class PurchaseLimitsTest {
++
++	private final PurchaseLimits limits = new PurchaseLimits();
++
++	@Test
++	void unlimitedSkusAreNeverRejected() {
++		for (int i = 0; i < 5; i++) {
++			assertThatCode(() -> limits.claim("c-1", "sku-1")).doesNotThrowAnyException();
++		}
++	}
++
++	@Test
++	void theLimitIsPerCustomer() {
++		limits.claim("c-1", "sku-free-sample");
++
++		assertThatCode(() -> limits.claim("c-2", "sku-free-sample")).doesNotThrowAnyException();
++		assertThatThrownBy(() -> limits.claim("c-1", "sku-free-sample")).isInstanceOf(PurchaseLimitException.class);
++	}
++}

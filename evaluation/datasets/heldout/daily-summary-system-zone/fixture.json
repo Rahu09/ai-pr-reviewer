@@ -1,0 +1,22 @@
+{
+  "id": "daily-summary-system-zone",
+  "family": "business-date",
+  "kind": "buggy",
+  "sourceBranch": "feature/daily-summary-system-zone",
+  "baseBranch": "main",
+  "headSha": "6a4d46ee4be04aa03c56360989d6e53797432bee",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/OrderService.java",
+      "line": 28,
+      "category": "CORRECTNESS",
+      "ruleId": "COD-06",
+      "why": "The day boundaries use the server's default time zone, so the daily summary counts different orders depending on where the service runs (on an IST server a UTC day is shifted by 5:30). The test uses LocalDate.now() in the same zone, so it passes.",
+      "severity": "MEDIUM"
+    }
+  ],
+  "expectedRuleIds": [
+    "COD-06"
+  ]
+}

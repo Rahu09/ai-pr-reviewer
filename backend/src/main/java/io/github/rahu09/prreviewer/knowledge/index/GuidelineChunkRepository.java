@@ -2,6 +2,7 @@ package io.github.rahu09.prreviewer.knowledge.index;
 
 import io.github.rahu09.prreviewer.knowledge.model.GuidelineChunk;
 import io.github.rahu09.prreviewer.knowledge.model.RetrievedChunk;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -42,9 +43,9 @@ public class GuidelineChunkRepository {
 	public int insert(String repo, String indexVersion, String sourceSha, String embeddingModel, String chunkerVersion, List<EmbeddedChunk> chunks) {
 		return chunks.stream().mapToInt(c -> jdbc.sql("""
 				INSERT INTO guideline_chunks (id, repo, index_version, position, source_path, rule_id, heading, content,
-				                              content_hash, source_sha, embedding, embedding_model, chunker_version)
+				                              content_hash, source_sha, embedding, embedding_model, chunker_version, severity)
 				VALUES (:id, :repo, :version, :position, :sourcePath, :ruleId, :heading, :content,
-				        :contentHash, :sourceSha, CAST(:embedding AS vector), :model, :chunker)
+				        :contentHash, :sourceSha, CAST(:embedding AS vector), :model, :chunker, :severity)
 				ON CONFLICT (repo, index_version, position) DO NOTHING
 				""")
 				.param("id", UUID.randomUUID())
@@ -60,6 +61,7 @@ public class GuidelineChunkRepository {
 				.param("embedding", vectorLiteral(c.embedding()))
 				.param("model", embeddingModel)
 				.param("chunker", chunkerVersion)
+				.param("severity", c.chunk().severity() == null ? null : c.chunk().severity().name())
 				.update()).sum();
 	}
 
@@ -74,7 +76,7 @@ public class GuidelineChunkRepository {
 	public List<RetrievedChunk> nearest(String repo, String indexVersion, float[] query, int limit) {
 		jdbc.sql("SET LOCAL hnsw.iterative_scan = strict_order").update();
 		return jdbc.sql("""
-				SELECT id, source_path, rule_id, heading, content, 1 - (embedding <=> CAST(:q AS vector)) AS similarity
+				SELECT id, source_path, rule_id, heading, content, severity, 1 - (embedding <=> CAST(:q AS vector)) AS similarity
 				FROM guideline_chunks
 				WHERE repo = :repo AND index_version = :version
 				ORDER BY embedding <=> CAST(:q AS vector), position
@@ -90,7 +92,8 @@ public class GuidelineChunkRepository {
 						rs.getString("rule_id"),
 						rs.getString("heading"),
 						rs.getString("content"),
-						rs.getDouble("similarity")))
+						rs.getDouble("similarity"),
+						Severity.parse(rs.getString("severity")).orElse(null)))
 				.list();
 	}
 

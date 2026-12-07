@@ -1,7 +1,9 @@
 package io.github.rahu09.prreviewer.knowledge.model;
 
 import io.github.rahu09.prreviewer.review.RetrievalMode;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -47,13 +49,27 @@ public record EvidenceSet(RetrievalMode mode, String indexVersion, String query,
 		return passages.stream().map(EvidencePassage::id).collect(Collectors.toUnmodifiableSet());
 	}
 
-	/** The evidence block of prompt review-v3. Guidelines come from the trusted base branch (ADR-0006). */
+	/**
+	 * The severity of each supplied passage's rule, by evidence ID (ADR-0023). Rules without a severity are absent: they
+	 * set no floor.
+	 */
+	public Map<String, Severity> severities() {
+		return passages.stream()
+				.filter(p -> p.chunk().severity() != null)
+				.collect(Collectors.toUnmodifiableMap(EvidencePassage::id, p -> p.chunk().severity()));
+	}
+
+	/**
+	 * The evidence block of the prompt. Guidelines come from the trusted base branch (ADR-0006). Since review-v4 each
+	 * passage also states its rule's severity (ADR-0023).
+	 */
 	public String promptText() {
 		if (passages.isEmpty()) {
 			return "(no guideline passages were selected for this change)";
 		}
 		return passages.stream()
-				.map(p -> "[%s] %s (%s)\n%s".formatted(p.id(), p.chunk().heading(), p.chunk().sourcePath(), p.chunk().content()))
+				.map(p -> "[%s] %s (%s%s)\n%s".formatted(p.id(), p.chunk().heading(), p.chunk().sourcePath(),
+						p.chunk().severity() == null ? "" : ", severity " + p.chunk().severity(), p.chunk().content()))
 				.collect(Collectors.joining("\n\n"));
 	}
 }

@@ -1,0 +1,11 @@
+{
+  "id": "stock-reserve-compute",
+  "family": "shared-state",
+  "kind": "clean",
+  "sourceBranch": "clean/stock-reserve-compute",
+  "baseBranch": "main",
+  "headSha": "8c969b77b834bdadbc0ae155ce994134a07a1872",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

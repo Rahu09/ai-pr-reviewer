@@ -1,0 +1,11 @@
+{
+  "id": "daily-summary-utc",
+  "family": "business-date",
+  "kind": "clean",
+  "sourceBranch": "clean/daily-summary-utc",
+  "baseBranch": "main",
+  "headSha": "ca609440245b2784d530a56408fd0dbbf02a4a94",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

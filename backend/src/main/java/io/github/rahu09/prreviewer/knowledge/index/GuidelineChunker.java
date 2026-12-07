@@ -1,10 +1,12 @@
 package io.github.rahu09.prreviewer.knowledge.index;
 
 import io.github.rahu09.prreviewer.knowledge.model.GuidelineChunk;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Splits guideline markdown into chunks: one per {@code ## } section, so a chunk is normally one rule with its ID
@@ -12,18 +14,23 @@ import java.util.regex.Pattern;
  * index) is not a rule and is skipped. A section longer than {@link #MAX_BODY_CHARS} is split at paragraph, then
  * sentence boundaries, and every part repeats the heading so it still says which rule it belongs to.
  *
+ * <p>A {@code Severity: HIGH} line directly under the heading is the rule's severity (ADR-0023). It is metadata: it is
+ * removed from the body, so it is never embedded, and adding it does not change what retrieval finds.
+ *
  * <p>Changing how chunks are cut changes what is embedded, so it must change {@link #VERSION}: the version is part
  * of the index version, and a new index is built instead of mixing two chunkings.
  */
 public final class GuidelineChunker {
 
-	public static final String VERSION = "md-rule-v1";
+	/** v2: the Severity line is read as metadata (ADR-0023). */
+	public static final String VERSION = "md-rule-v2";
 
 	/** all-MiniLM-L6-v2 reads at most 256 word pieces (roughly 1 000 characters of English); the rest would be ignored. */
 	static final int MAX_BODY_CHARS = 800;
 
 	private static final Pattern SECTION = Pattern.compile("^##\\s+(.+?)\\s*$");
 	private static final Pattern RULE_ID = Pattern.compile("^([A-Z]{2,5}-\\d{2,3})\\b.*");
+	private static final Pattern SEVERITY = Pattern.compile("^Severity:\\s*(\\S+)\\s*$");
 
 	private GuidelineChunker() {
 	}
@@ -54,9 +61,17 @@ public final class GuidelineChunker {
 		}
 		Matcher rule = RULE_ID.matcher(heading);
 		String ruleId = rule.matches() ? rule.group(1) : "";
-		for (String part : split(rawBody.strip())) {
+		String body = rawBody.strip();
+		Severity severity = null;
+		Matcher firstLine = SEVERITY.matcher(body.lines().findFirst().orElse(""));
+		if (firstLine.matches()) {
+			// An unknown level ("Severity: CRITICAL") sets no floor rather than failing the whole index.
+			severity = Severity.parse(firstLine.group(1)).orElse(null);
+			body = body.lines().skip(1).collect(Collectors.joining("\n")).strip();
+		}
+		for (String part : split(body)) {
 			String content = part.isEmpty() ? heading : heading + "\n" + part;
-			chunks.add(GuidelineChunk.of(sourcePath, ruleId, heading, content));
+			chunks.add(GuidelineChunk.of(sourcePath, ruleId, heading, content, severity));
 		}
 	}
 

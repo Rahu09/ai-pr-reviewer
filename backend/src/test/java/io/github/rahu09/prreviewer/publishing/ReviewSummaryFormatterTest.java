@@ -5,6 +5,7 @@ import static io.github.rahu09.prreviewer.publishing.StoredRuns.HEAD;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.rahu09.prreviewer.review.ReviewConfig;
+import io.github.rahu09.prreviewer.review.model.Severity;
 import io.github.rahu09.prreviewer.review.run.StoredFinding;
 import java.util.List;
 import java.util.UUID;
@@ -46,6 +47,28 @@ class ReviewSummaryFormatterTest {
 
 		assertThat(body).contains("Unbounded list").contains("`src/OrderController.java:32`").contains("Other");
 		assertThat(body).doesNotContain("### Inline comments");
+	}
+
+	@Test
+	void findingsAreLabelledAndListedMostSevereFirst() {
+		var run = StoredRuns.succeededPrRun(runId);
+		var low = withSeverity(StoredRuns.summaryOnly(runId, 0, "Naming nit"), Severity.LOW);
+		var old = StoredRuns.summaryOnly(runId, 1, "Stored before v4");
+		var high = withSeverity(StoredRuns.summaryOnly(runId, 2, "Race condition"), Severity.HIGH);
+
+		String body = ReviewSummaryFormatter.summary(run, List.of(low, old, high), true);
+
+		assertThat(body).contains("3 finding(s) (1 high, 1 low): 0 inline, 3 below");
+		assertThat(body).contains("**[HIGH · CORRECTNESS] Race condition**");
+		assertThat(body.indexOf("Race condition")).isLessThan(body.indexOf("Naming nit"));
+		assertThat(body.indexOf("Naming nit")).isLessThan(body.indexOf("Stored before v4"));   // no severity sorts last
+		assertThat(ReviewSummaryFormatter.inlineComment(withSeverity(StoredRuns.inline(runId, 3, "A.java", 1, "Leak"), Severity.MEDIUM)))
+				.startsWith("**[MEDIUM · ");
+	}
+
+	private static StoredFinding withSeverity(StoredFinding f, Severity severity) {
+		return new StoredFinding(f.id(), f.runId(), f.position(), f.locationId(), f.filePath(), f.line(), f.side(), f.category(), f.title(),
+				f.explanation(), f.suggestedFix(), f.suggestedTest(), f.status(), f.reason(), severity, severity.name());
 	}
 
 	@Test

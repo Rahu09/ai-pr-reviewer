@@ -112,7 +112,7 @@ public class ReviewOrchestrator {
 
 				stage = FailedStage.VALIDATION;
 				List<ValidationResult> results = validator.validate(generation.findings().findings(), annotated.locations(),
-						config.maxInlineFindings(), evidence.ids());
+						config.maxInlineFindings(), evidence.ids(), evidence.severities());
 				outcome = new ReviewOutcome(runId, config, reviewedPaths, selection.skipped(), annotated.locations().size(), generation,
 						results, evidence);
 			}

@@ -1,0 +1,22 @@
+{
+  "id": "installments-divide",
+  "family": "money-division",
+  "kind": "buggy",
+  "sourceBranch": "feature/installments-divide",
+  "baseBranch": "main",
+  "headSha": "25d33d1f7813f39aefdba9b24d3cd4f66f43f65a",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [
+    {
+      "file": "src/main/java/io/github/rahu09/orderservice/order/Order.java",
+      "line": 26,
+      "category": "CORRECTNESS",
+      "ruleId": "COD-04",
+      "why": "divide without a scale throws ArithmeticException (non-terminating decimal) for totals like 10.00 / 3, so GET /installments?count=3 answers 500; there is also no HALF_EVEN rounding or remainder cent. The test only splits into 2.",
+      "severity": "HIGH"
+    }
+  ],
+  "expectedRuleIds": [
+    "COD-04"
+  ]
+}

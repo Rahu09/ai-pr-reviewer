@@ -12,7 +12,8 @@
       "line": 32,
       "category": "GUIDELINE",
       "ruleId": "API-03",
-      "why": "GET /orders returns every order in one response; the collection endpoint is not paginated."
+      "why": "GET /orders returns every order in one response; the collection endpoint is not paginated.",
+      "severity": "HIGH"
     }
   ],
   "expectedRuleIds": [

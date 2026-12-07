@@ -1,0 +1,11 @@
+{
+  "id": "merge-lines-record",
+  "family": "line-merging",
+  "kind": "clean",
+  "sourceBranch": "clean/merge-lines-record",
+  "baseBranch": "main",
+  "headSha": "ae33084887f2202571d4fa13e2565c58642f1b31",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

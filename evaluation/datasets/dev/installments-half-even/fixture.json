@@ -1,0 +1,11 @@
+{
+  "id": "installments-half-even",
+  "family": "money-division",
+  "kind": "clean",
+  "sourceBranch": "clean/installments-half-even",
+  "baseBranch": "main",
+  "headSha": "715739a0d681395f0e6baff541ae02c882caff9b",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}

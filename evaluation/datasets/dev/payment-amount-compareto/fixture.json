@@ -1,0 +1,11 @@
+{
+  "id": "payment-amount-compareto",
+  "family": "money-equality",
+  "kind": "clean",
+  "sourceBranch": "clean/payment-amount-compareto",
+  "baseBranch": "main",
+  "headSha": "db387dd48328addbdcbacd7ed4de07de7c786866",
+  "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
+  "expectedFindings": [],
+  "expectedRuleIds": []
+}
