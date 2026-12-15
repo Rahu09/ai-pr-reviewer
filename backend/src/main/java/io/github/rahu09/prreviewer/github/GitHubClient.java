@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
@@ -108,7 +109,7 @@ public class GitHubClient {
 				.retrieve()
 				.body(PullRequestReview.class));
 		if (created == null) {
-			throw new GitHubException("GitHub returned no review for " + owner + "/" + repo + "#" + number, 0, null);
+			throw GitHubException.noResponse("GitHub returned no review for " + owner + "/" + repo + "#" + number, null);
 		}
 		return created.id();
 	}
@@ -123,7 +124,7 @@ public class GitHubClient {
 		}
 		catch (RestClientResponseException e) {
 			int status = e.getStatusCode().value();
-			boolean rateLimited = (status == 403 || status == 429) && "0".equals(e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst("X-RateLimit-Remaining"));
+			boolean rateLimited = rateLimited(status, e.getResponseHeaders());
 			String hint = switch (status) {
 				case 401 -> "token rejected (expired or wrong)";
 				case 403, 429 -> rateLimited ? "rate limit exceeded" : "no permission (check the token's repository access: Contents read, Pull requests read and write)";
@@ -131,7 +132,18 @@ public class GitHubClient {
 				case 422 -> "GitHub refused the request";
 				default -> status >= 500 ? "GitHub is having trouble" : "unexpected response";
 			};
-			throw new GitHubException("GitHub " + status + " for " + what + ": " + hint, status, e);
+			String message = "GitHub " + status + " for " + what + ": " + hint;
+			throw rateLimited ? GitHubException.rateLimited(message, status, e) : new GitHubException(message, status, e);
 		}
+		catch (RestClientException e) {
+			// Timeouts and connection failures (ResourceAccessException), or a body that could not be read.
+			throw GitHubException.noResponse("No usable response from GitHub for " + what, e);
+		}
+	}
+
+	/** GitHub also answers 403 for rate limits: the primary one has no requests left, the secondary one says when to retry. */
+	private static boolean rateLimited(int status, HttpHeaders headers) {
+		return status == 429 || (status == 403 && headers != null
+				&& ("0".equals(headers.getFirst("X-RateLimit-Remaining")) || headers.getFirst(HttpHeaders.RETRY_AFTER) != null));
 	}
 }

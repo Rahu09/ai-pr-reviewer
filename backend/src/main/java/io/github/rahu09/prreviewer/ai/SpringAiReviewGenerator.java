@@ -80,13 +80,14 @@ public class SpringAiReviewGenerator implements ReviewGenerator {
 			}
 			catch (RuntimeException e) {
 				if (!isMalformedOutput(e)) {
-					throw new ReviewGenerationException("LLM call failed (" + provider + ")", e);
+					throw ProviderFailures.translate(provider, e);
 				}
 				lastParseFailure = e;
 				log.warn("Malformed model output from {} (attempt {}/{}): {}", provider, attempt, MAX_ATTEMPTS, e.getMessage());
 			}
 		}
-		throw new ReviewGenerationException("Model returned malformed output after " + MAX_ATTEMPTS + " attempts", lastParseFailure);
+		throw new ReviewGenerationException("Model returned malformed output after " + MAX_ATTEMPTS + " attempts",
+				ReviewGenerationException.Kind.MALFORMED_OUTPUT, 0, lastParseFailure);
 	}
 
 	private GenerationResult toResult(CandidateFindings findings, ChatResponse response) {
@@ -103,7 +104,7 @@ public class SpringAiReviewGenerator implements ReviewGenerator {
 		return value == null ? 0 : value;
 	}
 
-	/** Our own parse failures are retried; provider/network failures (429, 5xx, auth) are not retried here. */
+	/** Our own parse failures are retried; provider/network failures (429, 5xx, auth) are retried by the queue (Chunk 13). */
 	private static boolean isMalformedOutput(Throwable e) {
 		for (Throwable t = e; t != null; t = t.getCause()) {
 			if (t instanceof JacksonException || (t instanceof IllegalStateException && "model returned no content".equals(t.getMessage()))) {

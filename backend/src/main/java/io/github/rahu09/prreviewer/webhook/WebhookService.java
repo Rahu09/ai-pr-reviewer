@@ -7,25 +7,19 @@ import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.IGNORED_EVENT;
 import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.IGNORED_REPO;
 import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.IGNORED_UNTRUSTED;
 import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.PING;
-import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.SKIPPED_DAILY_CAP;
 
 import io.github.rahu09.prreviewer.github.PullRequest;
 import io.github.rahu09.prreviewer.queue.ReviewRequestRepository;
 import io.github.rahu09.prreviewer.queue.ReviewRequestRepository.EnqueueResult;
 import io.github.rahu09.prreviewer.queue.ReviewRequestRepository.NewRequest;
-import io.github.rahu09.prreviewer.review.ReviewLimits;
 import io.github.rahu09.prreviewer.review.ReviewSettings;
-import io.github.rahu09.prreviewer.review.model.RunSource;
-import io.github.rahu09.prreviewer.review.run.ReviewRunRepository;
 import io.github.rahu09.prreviewer.webhook.WebhookPayload.Ping;
 import io.github.rahu09.prreviewer.webhook.WebhookPayload.PullRequestEvent;
 import io.github.rahu09.prreviewer.webhook.WebhookPayload.Unsupported;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,9 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
  * (ADR-0019). Intake is ONE transaction (ADR-0021): the delivery row, superseding the PR's older queued commits and the
  * new {@code review_requests} row commit together or not at all, so no accepted work lives only in memory and a failed
  * insert lets GitHub's redelivery try again.
- *
- * <p>Until Chunk 13 the review still also starts in-process, as an event delivered AFTER this transaction commits
- * (pitfalls §6); the queued requests are not processed yet.
+ * The daily cap is counted when the worker claims a request, not here.
  */
 @Service
 public class WebhookService {
@@ -44,23 +36,17 @@ public class WebhookService {
 	private static final Logger log = LoggerFactory.getLogger(WebhookService.class);
 
 	private final WebhookProperties properties;
-	private final ReviewLimits limits;
-	private final ReviewRunRepository runs;
 	private final WebhookDeliveryRepository deliveries;
 	private final ReviewRequestRepository requests;
 	private final ReviewSettings settings;
-	private final ApplicationEventPublisher events;
 	private final Clock clock = Clock.systemUTC();
 
-	public WebhookService(WebhookProperties properties, ReviewLimits limits, ReviewRunRepository runs,
-			WebhookDeliveryRepository deliveries, ReviewRequestRepository requests, ReviewSettings settings, ApplicationEventPublisher events) {
+	public WebhookService(WebhookProperties properties, WebhookDeliveryRepository deliveries, ReviewRequestRepository requests,
+			ReviewSettings settings) {
 		this.properties = properties;
-		this.limits = limits;
-		this.runs = runs;
 		this.deliveries = deliveries;
 		this.requests = requests;
 		this.settings = settings;
-		this.events = events;
 	}
 
 	@Transactional
@@ -76,13 +62,11 @@ public class WebhookService {
 	private WebhookOutcome handlePullRequest(String deliveryId, String eventName, PullRequestEvent event, Instant now) {
 		String repo = event.repository().fullName();
 		PullRequest pr = event.pullRequest();
-		WebhookOutcome outcome = classify(event, now);
+		WebhookOutcome outcome = classify(event);
 		var delivery = new Delivery(deliveryId, eventName, event.action(), repo, pr.number(), pr.head().sha());
 		WebhookOutcome stored = store(delivery, outcome, now);
 		if (stored == ACCEPTED) {
 			enqueue(repo, pr.number(), pr.head().sha());
-			String[] parts = repo.split("/", 2);
-			events.publishEvent(new ReviewStartRequested(parts[0], parts[1], pr.number(), pr.head().sha(), deliveryId));
 		}
 		return stored;
 	}
@@ -94,8 +78,8 @@ public class WebhookService {
 		log.info("Review request for {}#{} at {}: {} ({} older queued request(s) superseded)", repo, prNumber, headSha, result, superseded);
 	}
 
-	/** Cheapest checks first; the database is only asked about the cap for a PR that is otherwise going to be reviewed. */
-	private WebhookOutcome classify(PullRequestEvent event, Instant now) {
+	/** Scope and trust only: an untrusted PR never becomes a request. */
+	private WebhookOutcome classify(PullRequestEvent event) {
 		PullRequest pr = event.pullRequest();
 		if (!properties.isAllowedRepo(event.repository().fullName())) {
 			return IGNORED_REPO;
@@ -108,9 +92,6 @@ public class WebhookService {
 		}
 		if (!sameRepo(pr, event.repository()) || pr.user() == null || !properties.isAllowedAuthor(pr.user().login())) {
 			return IGNORED_UNTRUSTED;
-		}
-		if (runs.countStartedSince(RunSource.PR, now.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay().toInstant(ZoneOffset.UTC)) >= limits.maxReviewsPerDay()) {
-			return SKIPPED_DAILY_CAP;
 		}
 		return ACCEPTED;
 	}

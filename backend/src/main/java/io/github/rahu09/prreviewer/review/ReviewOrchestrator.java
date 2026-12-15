@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,8 +27,8 @@ import org.springframework.stereotype.Service;
 /**
  * The engine: snapshot → parse diff → budget → annotate with location IDs → guideline retrieval (Chunk 8) → LLM →
  * validate, and every run is
- * recorded (Chunk 5). The dry-run API calls this now; the webhook consumer calls the very same method later,
- * so evaluation measures the real thing.
+ * recorded (Chunk 5). The dry-run API and the queue worker run the very same pipeline, so evaluation measures the
+ * real thing.
  */
 @Service
 public class ReviewOrchestrator {
@@ -62,7 +63,7 @@ public class ReviewOrchestrator {
 	 * @throws ReviewGenerationException if the provider fails
 	 */
 	public ReviewOutcome review(ReviewSnapshot snapshot, RunSource source, ReviewConfig.Override override) {
-		return run(source, snapshot.repo(), snapshot.prNumber(), snapshot.baseSha(), snapshot.headSha(), () -> snapshot, override);
+		return run(source, null, snapshot.repo(), snapshot.prNumber(), snapshot.baseSha(), snapshot.headSha(), () -> snapshot, override, _ -> { });
 	}
 
 	/**
@@ -71,21 +72,31 @@ public class ReviewOrchestrator {
 	 * The SHAs are only known after the fetch and are filled in then.
 	 */
 	public ReviewOutcome reviewFetched(RunSource source, String repo, int prNumber, Supplier<ReviewSnapshot> fetch, ReviewConfig.Override override) {
-		return run(source, repo, prNumber, UNKNOWN_SHA, UNKNOWN_SHA, fetch, override);
+		return run(source, null, repo, prNumber, UNKNOWN_SHA, UNKNOWN_SHA, fetch, override, _ -> { });
 	}
 
-	private ReviewOutcome run(RunSource source, String repo, int prNumber, String baseSha, String headSha,
-			Supplier<ReviewSnapshot> fetch, ReviewConfig.Override override) {
+	/**
+	 * Reviews a PR for a queued request (Chunk 13), with the default settings. {@code onStarted} gets the run id before
+	 * anything is fetched, so the request can point at its run even if the process dies later. If {@code fetch} throws
+	 * {@link ReviewSupersededException}, the run ends {@code SUPERSEDED} and no model is called.
+	 */
+	public ReviewOutcome reviewRequested(UUID requestId, String repo, int prNumber, Supplier<ReviewSnapshot> fetch, Consumer<UUID> onStarted) {
+		return run(RunSource.PR, requestId, repo, prNumber, UNKNOWN_SHA, UNKNOWN_SHA, fetch, null, onStarted);
+	}
+
+	private ReviewOutcome run(RunSource source, UUID requestId, String repo, int prNumber, String baseSha, String headSha,
+			Supplier<ReviewSnapshot> fetch, ReviewConfig.Override override, Consumer<UUID> onStarted) {
 		ReviewConfig defaults = ReviewConfig.from(limits, knowledge.mode());
 		ReviewConfig config = override == null ? defaults : override.applyTo(defaults);
 		Instant started = clock.instant();
-		UUID runId = runs.start(new ReviewRunRepository.RunStart(source, repo, prNumber, baseSha, headSha, config,
+		UUID runId = runs.start(new ReviewRunRepository.RunStart(source, requestId, repo, prNumber, baseSha, headSha, config,
 				ConfigVersion.of(generator.identity(), config), started));
 
 		FailedStage stage = FailedStage.FETCH;
 		ReviewOutcome outcome;
 		long generationMs = 0;
 		try {
+			onStarted.accept(runId);
 			final ReviewSnapshot snapshot = fetch.get();
 			if (UNKNOWN_SHA.equals(headSha)) {
 				runs.attachSnapshot(runId, snapshot.baseSha(), snapshot.headSha());
@@ -117,6 +128,10 @@ public class ReviewOrchestrator {
 				outcome = new ReviewOutcome(runId, config, reviewedPaths, selection.skipped(), annotated.locations().size(), generation,
 						results, evidence);
 			}
+		}
+		catch (ReviewSupersededException e) {
+			runs.markSuperseded(runId);
+			throw e;
 		}
 		catch (RuntimeException e) {
 			recordFailure(runId, stage, e, started);

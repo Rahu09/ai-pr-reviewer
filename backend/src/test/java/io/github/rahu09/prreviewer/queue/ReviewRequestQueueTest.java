@@ -41,6 +41,7 @@ class ReviewRequestQueueTest {
 
 	private static final String REPO = "Rahu09/order-service-demo";
 	private static final String VERSION = "0123456789ab";
+	private static final int NO_CAP = 1000;
 
 	@Autowired
 	ReviewRequestRepository queue;
@@ -137,7 +138,7 @@ class ReviewRequestQueueTest {
 		queue.enqueue(request(10, "first"));
 		queue.enqueue(request(11, "second"));
 
-		ReviewRequest claimed = queue.claimNext().orElseThrow();
+		ReviewRequest claimed = queue.claimNext(NO_CAP).orElseThrow();
 
 		assertThat(claimed.headSha()).isEqualTo("first");
 		assertThat(claimed.status()).isEqualTo(RequestStatus.RUNNING);
@@ -148,7 +149,7 @@ class ReviewRequestQueueTest {
 
 		// Put back (as retries will do in Chunk 13): the next claim is a new attempt with a NEW token, the first claim time stays.
 		setState(10, "first", RequestStatus.QUEUED, 1, null);
-		ReviewRequest again = queue.claimNext().orElseThrow();
+		ReviewRequest again = queue.claimNext(NO_CAP).orElseThrow();
 		assertThat(again.id()).isEqualTo(claimed.id());
 		assertThat(again.attempts()).isEqualTo(2);
 		assertThat(again.claimId()).isNotEqualTo(claimed.claimId());
@@ -160,7 +161,7 @@ class ReviewRequestQueueTest {
 		queue.enqueue(request(12, "later"));
 		jdbc.sql("UPDATE review_requests SET next_attempt_at = now() + interval '1 hour'").update();
 
-		assertThat(queue.claimNext()).isEmpty();
+		assertThat(queue.claimNext(NO_CAP)).isEmpty();
 		assertThat(stored(12, "later").status()).isEqualTo(RequestStatus.QUEUED);
 	}
 
@@ -178,7 +179,7 @@ class ReviewRequestQueueTest {
 			for (int t = 0; t < 8; t++) {
 				workers.add(pool.submit(() -> {
 					start.await();
-					for (Optional<ReviewRequest> next = queue.claimNext(); next.isPresent(); next = queue.claimNext()) {
+					for (Optional<ReviewRequest> next = queue.claimNext(NO_CAP); next.isPresent(); next = queue.claimNext(NO_CAP)) {
 						claimed.add(next.get().id());
 					}
 					return null;
@@ -204,17 +205,17 @@ class ReviewRequestQueueTest {
 		try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
 			Future<Optional<ReviewRequest>> a = pool.submit(() -> {
 				start.await();
-				return queue.claimNext();
+				return queue.claimNext(NO_CAP);
 			});
 			Future<Optional<ReviewRequest>> b = pool.submit(() -> {
 				start.await();
-				return queue.claimNext();
+				return queue.claimNext(NO_CAP);
 			});
 			results = List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS));
 		}
 
 		assertThat(results.stream().filter(Optional::isPresent).count()).isEqualTo(1);
-		assertThat(queue.claimNext()).as("the PR still has a RUNNING request").isEmpty();
+		assertThat(queue.claimNext(NO_CAP)).as("the PR still has a RUNNING request").isEmpty();
 		assertThat(jdbc.sql("SELECT count(*) FROM review_requests WHERE status = 'RUNNING'").query(Long.class).single()).isEqualTo(1);
 	}
 
@@ -252,7 +253,7 @@ class ReviewRequestQueueTest {
 			}));
 			assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
 
-			Future<Optional<ReviewRequest>> claim = pool.submit(queue::claimNext);
+			Future<Optional<ReviewRequest>> claim = pool.submit(() -> queue.claimNext(NO_CAP));
 			waitUntilALockIsAwaited(Duration.ofSeconds(10));
 			release.countDown();
 
@@ -261,6 +262,120 @@ class ReviewRequestQueueTest {
 		}
 		assertThat(stored(40, "a").status()).isEqualTo(RequestStatus.RUNNING);
 		assertThat(stored(40, "b").status()).isEqualTo(RequestStatus.QUEUED);
+	}
+
+	// --- the daily cap (Chunk 13) -------------------------------------------------------------------------------------
+
+	@Test
+	void theDailyCapIsExactUnderConcurrencyAndTheRestIsSkippedWithTheReason() throws Exception {
+		for (int pr = 50; pr < 55; pr++) {
+			queue.enqueue(request(pr, "sha"));
+		}
+		var start = new CyclicBarrier(5);
+		try (ExecutorService pool = Executors.newFixedThreadPool(5)) {
+			List<Future<Optional<ReviewRequest>>> claims = new ArrayList<>();
+			for (int t = 0; t < 5; t++) {
+				claims.add(pool.submit(() -> {
+					start.await();
+					return queue.claimNext(2);
+				}));
+			}
+			for (var claim : claims) {
+				claim.get(30, TimeUnit.SECONDS);
+			}
+		}
+
+		assertThat(count(RequestStatus.RUNNING)).isEqualTo(2);
+		assertThat(count(RequestStatus.SKIPPED)).isEqualTo(3);
+		assertThat(jdbc.sql("SELECT DISTINCT last_error FROM review_requests WHERE status = 'SKIPPED'").query(String.class).single())
+				.isEqualTo("daily cap of 2 reviews reached");
+	}
+
+	@Test
+	void aRetryKeepsItsSlotAndYesterdaysReviewsDoNotCount() {
+		queue.enqueue(request(60, "sha"));
+		ReviewRequest first = queue.claimNext(1).orElseThrow();
+		assertThat(queue.retryLater(first, Duration.ZERO, "503")).isTrue();
+
+		assertThat(queue.claimNext(1)).as("the retry, although the cap of 1 is used up").isPresent();
+
+		queue.enqueue(request(61, "sha"));
+		jdbc.sql("UPDATE review_requests SET first_claimed_at = first_claimed_at - interval '1 day' WHERE pr_number = 60").update();
+		assertThat(queue.claimNext(1)).as("a new day has free slots").hasValueSatisfying(r -> assertThat(r.prNumber()).isEqualTo(61));
+	}
+
+	// --- fencing, retry, recovery, release (Chunk 13) -------------------------------------------------------------------
+
+	@Test
+	void aZombieWorkersWritesChangeNothingOnceItsLeaseWasTakenOver() {
+		queue.enqueue(request(70, "sha"));
+		ReviewRequest zombie = queue.claimNext(NO_CAP).orElseThrow();
+		expireLease(70);
+		assertThat(queue.recoverExpired(LEASE, 3)).isEqualTo(1);
+		ReviewRequest current = queue.claimNext(NO_CAP).orElseThrow();
+		assertThat(current.id()).isEqualTo(zombie.id());
+
+		assertThat(queue.stillHeld(zombie)).isFalse();
+		assertThat(queue.finish(zombie, RequestStatus.FAILED, "late")).isFalse();
+		assertThat(queue.retryLater(zombie, Duration.ZERO, "late")).isFalse();
+		assertThat(queue.release(zombie)).isFalse();
+		assertThat(queue.attachRun(zombie, UUID.randomUUID())).isFalse();
+
+		assertThat(stored(70, "sha").status()).isEqualTo(RequestStatus.RUNNING);
+		assertThat(queue.stillHeld(current)).isTrue();
+		assertThat(queue.finish(current, RequestStatus.SUCCEEDED, null)).isTrue();
+		assertThat(stored(70, "sha").status()).isEqualTo(RequestStatus.SUCCEEDED);
+	}
+
+	@Test
+	void anExpiredLeaseIsRequeuedUntilTheAttemptsAreUsedUpAndALiveOneIsLeftAlone() {
+		queue.enqueue(request(71, "sha"));
+		queue.claimNext(NO_CAP);
+		assertThat(queue.recoverExpired(LEASE, 2)).as("still within its lease").isZero();
+
+		expireLease(71);
+		queue.recoverExpired(LEASE, 2);
+		assertThat(stored(71, "sha").status()).isEqualTo(RequestStatus.QUEUED);
+		assertThat(stored(71, "sha").attempts()).as("a crash costs the attempt").isEqualTo(1);
+
+		queue.claimNext(NO_CAP);
+		expireLease(71);
+		queue.recoverExpired(LEASE, 2);
+		assertThat(stored(71, "sha").status()).isEqualTo(RequestStatus.FAILED);
+		assertThat(stored(71, "sha").lastError()).contains("lease expired during attempt 2");
+	}
+
+	@Test
+	void unfinishedWorkIsSupersededInsteadOfRequeuedWhenANewerCommitWaits() {
+		for (int pr : List.of(80, 81, 82)) {
+			queue.enqueue(request(pr, "old"));
+		}
+		ReviewRequest crashed = queue.claimNext(NO_CAP).orElseThrow();
+		ReviewRequest failed = queue.claimNext(NO_CAP).orElseThrow();
+		ReviewRequest stopped = queue.claimNext(NO_CAP).orElseThrow();
+		for (int pr : List.of(80, 81, 82)) {
+			queue.enqueue(request(pr, "new"));
+		}
+
+		expireLease(crashed.prNumber());
+		queue.recoverExpired(LEASE, 3);
+		queue.retryLater(failed, Duration.ZERO, "503");
+		queue.release(stopped);
+
+		for (int pr : List.of(80, 81, 82)) {
+			assertThat(stored(pr, "old").status()).as("PR " + pr).isEqualTo(RequestStatus.SUPERSEDED);
+			assertThat(stored(pr, "new").status()).as("PR " + pr).isEqualTo(RequestStatus.QUEUED);
+		}
+	}
+
+	private static final Duration LEASE = Duration.ofMinutes(15);
+
+	private void expireLease(int pr) {
+		jdbc.sql("UPDATE review_requests SET locked_at = now() - interval '16 minutes' WHERE pr_number = :pr AND status = 'RUNNING'").param("pr", pr).update();
+	}
+
+	private long count(RequestStatus status) {
+		return jdbc.sql("SELECT count(*) FROM review_requests WHERE status = :s").param("s", status.name()).query(Long.class).single();
 	}
 
 	private void waitUntilALockIsAwaited(Duration timeout) throws InterruptedException {

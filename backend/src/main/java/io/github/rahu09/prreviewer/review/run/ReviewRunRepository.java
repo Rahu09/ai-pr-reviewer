@@ -13,7 +13,7 @@ import java.util.UUID;
 public interface ReviewRunRepository {
 
 	/** What is known before the pipeline starts. {@code configVersion} is {@link io.github.rahu09.prreviewer.review.ConfigVersion} of the run's settings. */
-	record RunStart(RunSource source, String repo, int prNumber, String baseSha, String headSha, ReviewConfig config, String configVersion,
+	record RunStart(RunSource source, UUID requestId, String repo, int prNumber, String baseSha, String headSha, ReviewConfig config, String configVersion,
 			Instant startedAt) {
 	}
 
@@ -33,9 +33,6 @@ public interface ReviewRunRepository {
 
 	/** The PR moved on (closed, or a new head commit) before anything was posted. */
 	void markSuperseded(UUID runId);
-
-	/** How many runs of this source started at or after {@code since}: the daily cap counts these (ADR-0019). */
-	long countStartedSince(RunSource source, Instant since);
 
 	Optional<ReviewRun> findRun(UUID id);
 

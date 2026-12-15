@@ -32,7 +32,7 @@ import org.springframework.stereotype.Service;
  *       review but we never learned its id, so the retry finds it instead of posting a duplicate;</li>
  *   <li>otherwise create it. A 422 (one bad inline location rejects the whole review) is retried once as summary-only.</li>
  * </ol>
- * Not guarded against two simultaneous calls for the same run; the webhook path serialises per PR (Chunks 11-13).
+ * Not guarded against two simultaneous calls for the same run; the queue runs one request per PR at a time (ADR-0021).
  */
 @Service
 public class ReviewPublisher {

@@ -19,9 +19,10 @@ The comment says what is wrong, suggests a fix and suggests a test. The review s
 ```mermaid
 flowchart TD
     GH["GitHub: pull_request event"] -->|"smee.io in local dev"| WH["POST /webhooks/github<br/>verify HMAC over raw bytes"]
-    WH --> FILTER["Trust filter + daily cap<br/>same-repo branch, allowlisted author"]
+    WH --> FILTER["Trust filter<br/>same-repo branch, allowlisted author"]
     FILTER --> DEL[("webhook_deliveries<br/>dedupe by delivery id")]
-    DEL -->|"after commit, virtual thread"| START["InProcessReviewStarter<br/>temporary, not durable"]
+    DEL -->|"same transaction"| Q[("review_requests<br/>durable queue")]
+    Q -->|"SKIP LOCKED claim, daily cap"| START["ReviewWorker<br/>retries, crash recovery"]
     START --> SNAP["GitHubSnapshotProvider<br/>diff between exact SHAs + changed Java files"]
     DRY["Dry-run API<br/>local only, posts nothing"] --> ORC
     SNAP --> ORC["ReviewOrchestrator"]
@@ -34,7 +35,7 @@ flowchart TD
     PUB -->|"COMMENT review, pinned to head SHA"| GH
 ```
 
-The webhook and the dry-run API both call the **same** `ReviewOrchestrator`, so what is evaluated is what runs in production. The boxes are packages inside one Spring Boot app, not separate services. Code lives under `backend/src/main/java/io/github/rahu09/prreviewer/`, grouped by feature: `webhook`, `github`, `review` (the orchestrator, runs, API, fixtures), `context` (diff parsing, budget, locations), `ai`, `publishing`.
+The webhook and the dry-run API both call the **same** `ReviewOrchestrator`, so what is evaluated is what runs in production. The boxes are packages inside one Spring Boot app, not separate services. Code lives under `backend/src/main/java/io/github/rahu09/prreviewer/`, grouped by feature: `webhook`, `github`, `review` (the orchestrator, runs, API, fixtures), `context` (diff parsing, budget, locations), `ai`, `publishing`, `queue`.
 
 ### Design rules that matter
 
@@ -90,8 +91,8 @@ Java 25, Spring Boot 4, Spring Framework 7, Jackson 3, Spring AI 2 (Gemini or Op
 |---|---|---|
 | Sprint 1 | Engine, GitHub read, publish, GitHub App + webhook, trusted-PR filter | **Done** |
 | Sprint 2 | Guideline RAG (pgvector, local embeddings), Jev relevance ranking with similarity fallback, first measured A/B/C results on 10 dev fixtures | **Done** (lite evaluation; held-out set planned) |
-| Sprint 3 | Durable review queue in PostgreSQL: a `SKIP LOCKED` worker with retries, failure handling and crash recovery (replaces today's in-process trigger). No message broker: at this volume the queue is never the bottleneck, and Postgres already holds the state | Planned |
+| Sprint 3 | Durable review queue in PostgreSQL: a `SKIP LOCKED` worker with retries, failure handling and crash recovery. No message broker: at this volume the queue is never the bottleneck, and Postgres already holds the state | **Done** |
 | Sprint 4 | Deployment with CI/CD, demo video, evaluation report | Planned |
 | After v1.0 | Production readiness for a multi-team deployment: security and data-governance sign-off, per-installation tokens, no repeated findings across pushes, a reconciliation sweeper for missed webhooks, observability and cost controls | Backlog |
 
-**Known limits today:** the in-process review trigger is not durable (a crash mid-review loses that review; push a commit or reopen the PR to get another), and the daily cap can be overshot by a few reviews under a burst. Sprint 3 removes both.
+**Known limits today:** processing is at-least-once, not exactly-once. A repeated attempt finds the hidden marker of the review it already posted and posts nothing, but two workers publishing the same review within the same second could still both post. It runs on one machine for one repository; deployment is Sprint 4.

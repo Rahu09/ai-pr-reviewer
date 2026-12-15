@@ -12,7 +12,7 @@ public class PatTokenProvider implements GitHubTokenProvider {
 	@Override
 	public String token() {
 		if (properties.pat().isBlank()) {
-			throw new GitHubException("GITHUB_PAT is not set; put a fine-grained read-only token in .env", 0, null);
+			throw GitHubException.configuration("GITHUB_PAT is not set; put a fine-grained read-only token in .env", null);
 		}
 		return properties.pat();
 	}

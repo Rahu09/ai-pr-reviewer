@@ -48,10 +48,11 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 	public UUID start(RunStart start) {
 		UUID id = UUID.randomUUID();
 		jdbc.sql("""
-				INSERT INTO review_runs (id, source, repo, pr_number, base_sha, head_sha, config, config_version, status, started_at)
-				VALUES (:id, :source, :repo, :prNumber, :baseSha, :headSha, CAST(:config AS jsonb), :configVersion, 'RUNNING', :startedAt)
+				INSERT INTO review_runs (id, request_id, source, repo, pr_number, base_sha, head_sha, config, config_version, status, started_at)
+				VALUES (:id, :requestId, :source, :repo, :prNumber, :baseSha, :headSha, CAST(:config AS jsonb), :configVersion, 'RUNNING', :startedAt)
 				""")
 				.param("id", id)
+				.param("requestId", start.requestId())
 				.param("source", start.source().name())
 				.param("repo", start.repo())
 				.param("prNumber", start.prNumber())
@@ -139,19 +140,13 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 
 	@Override
 	public void markSuperseded(UUID runId) {
-		// Only a finished run can be superseded; a published one is left alone (its review already exists).
-		jdbc.sql("UPDATE review_runs SET status = 'SUPERSEDED' WHERE id = :id AND status = 'SUCCEEDED' AND github_review_id IS NULL")
+		// RUNNING: the PR moved on before the model was called. A published run is left alone (its review already exists).
+		jdbc.sql("""
+				UPDATE review_runs SET status = 'SUPERSEDED', finished_at = COALESCE(finished_at, now())
+				WHERE id = :id AND status IN ('RUNNING', 'SUCCEEDED') AND github_review_id IS NULL
+				""")
 				.param("id", runId)
 				.update();
-	}
-
-	@Override
-	public long countStartedSince(RunSource source, Instant since) {
-		return jdbc.sql("SELECT count(*) FROM review_runs WHERE source = :source AND started_at >= :since")
-				.param("source", source.name())
-				.param("since", utc(since))
-				.query(Long.class)
-				.single();
 	}
 
 	@Override

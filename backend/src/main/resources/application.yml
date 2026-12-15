@@ -11,6 +11,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  # Every RestClient made from Boot's builder (GitHub). Jev sets its own, below.
+  http:
+    clients:
+      connect-timeout: 2s
+      read-timeout: 10s
 
   ai:
     # The first embed() downloads the ONNX model (~90 MB) and DJL's tokenizer library; cache them (pitfalls §7).
@@ -18,6 +23,11 @@ spring:
       transformer:
         cache:
           directory: ${EMBEDDING_CACHE_DIR:${user.home}/.prreviewer/embedding-cache}
+    # No retries inside Spring AI or the SDKs: a failed call goes back to our queue, which waits longer and survives a
+    # restart. Their defaults: Spring AI 10 retries, OpenAI's SDK 3, Google's SDK 5 attempts and no timeout (that one is
+    # set in GoogleGenAiClientConfiguration, it has no property).
+    retry:
+      max-attempts: 0
     google:
       genai:
         api-key: ${GEMINI_API_KEY:}
@@ -30,7 +40,9 @@ spring:
           thinking-budget: 1024
     openai:
       api-key: ${OPENAI_API_KEY:}
+      max-retries: 0   # no timeout here: Spring AI 2.0.1 ignores it and always sends 60 s per request (pitfalls §3)
       chat:
+        max-retries: 0
         options:
           model: gpt-5-mini
           temperature: 1.0
@@ -49,6 +61,10 @@ spring.ai.model.audio.speech: none
 spring.ai.model.audio.transcription: none
 spring.ai.model.moderation: none
 
+# HTTP requests in progress may finish on shutdown; the queue worker has its own grace period (reviewer.queue).
+server:
+  shutdown: graceful
+
 management:
   endpoints:
     web:
@@ -62,6 +78,27 @@ reviewer:
     max-inline-findings: 5
     max-reviews-per-day: 50
     max-prompt-chars: 60000
+
+  # One Gemini call, from connect to the last byte (OpenAI's is fixed at 60 s by Spring AI). The slowest whole review seen
+  # in the evaluation took 17 s.
+  llm:
+    timeout: 60s
+
+  # The review queue's worker (ADR-0021). A review must be able to finish within the lease, or recovery starts it a second
+  # time. Worst case, with every single call just under its timeout:
+  #   GitHub  31 calls (2 token, PR, diff, 10 files, 4 guideline files, PR again, 10 review pages, 2 posts) x 12 s = 372 s
+  #   LLM      2 calls (one retry on malformed output) x 60 s                                                      = 120 s
+  #   Jev      2 waves of 4 candidates, each 3 calls x 10 s + 1.5 s backoff                                        =  63 s
+  # That is 555 s, a bit over 9 minutes. 15 minutes leaves room for the local embedding and the database.
+  # Raise the lease when a timeout, max-java-files or the guideline list grows.
+  queue:
+    worker-enabled: true
+    poll-interval: 1s
+    max-concurrent: 3
+    max-attempts: 3
+    backoff: 30s          # then 2 min, 8 min...
+    lease: 15m
+    shutdown-grace: 30s
 
   # Guideline RAG (Chunk 8). mode: NONE | SIMILARITY | JEV (Chunk 9); dry runs can override it per request (evaluation variants).
   # similarity-threshold: tuned on the dev fixtures (journal 08). A noise floor just under the lowest relevant

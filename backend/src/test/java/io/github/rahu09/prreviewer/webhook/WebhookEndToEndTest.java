@@ -2,10 +2,6 @@ package io.github.rahu09.prreviewer.webhook;
 
 import static io.github.rahu09.prreviewer.webhook.WebhookTestData.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -26,15 +22,14 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * Real Spring wiring and the real schema: signature gate, dedupe on the primary key, the review request stored in the
- * delivery's transaction, and the (temporary) in-process review started only after commit.
+ * Real Spring wiring and the real schema: signature gate, dedupe on the primary key, and the review request stored in
+ * the delivery's transaction.
  */
 @ActiveProfiles("test")
 @Import({ TestcontainersConfiguration.class, StubReviewGeneratorConfiguration.class })
@@ -50,9 +45,6 @@ class WebhookEndToEndTest {
 
 	@Autowired
 	ReviewSettings settings;
-
-	@MockitoBean
-	InProcessReviewStarter starter;   // the real one would call GitHub and an LLM
 
 	private MockMvc mvc;
 
@@ -89,8 +81,6 @@ class WebhookEndToEndTest {
 
 		assertThat(rows(id)).isEqualTo(1);
 		assertThat(jdbc.sql("SELECT outcome FROM webhook_deliveries WHERE delivery_id = :id").param("id", id).query(String.class).single()).isEqualTo("ACCEPTED");
-		// The review was requested exactly once, and only after the row was committed (AFTER_COMMIT listener).
-		verify(starter, times(1)).onReviewRequested(new ReviewStartRequested("Rahu09", "order-service-demo", 1, "headsha1", id));
 	}
 
 	@Test
@@ -100,7 +90,6 @@ class WebhookEndToEndTest {
 		mvc.perform(delivery(id, WebhookTestData.trustedOpened(), "sha256=" + "00".repeat(32))).andExpect(status().isUnauthorized());
 
 		assertThat(rows(id)).isZero();
-		verify(starter, never()).onReviewRequested(any());
 	}
 
 	@Test
@@ -111,7 +100,6 @@ class WebhookEndToEndTest {
 		mvc.perform(signedDelivery(id, json)).andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("IGNORED_UNTRUSTED"));
 
 		assertThat(jdbc.sql("SELECT outcome FROM webhook_deliveries WHERE delivery_id = :id").param("id", id).query(String.class).single()).isEqualTo("IGNORED_UNTRUSTED");
-		verify(starter, never()).onReviewRequested(any());
 	}
 
 	// --- intake into the queue (Chunk 12) ------------------------------------------------------------------------------

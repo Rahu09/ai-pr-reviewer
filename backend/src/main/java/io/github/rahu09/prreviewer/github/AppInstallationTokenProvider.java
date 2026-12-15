@@ -18,6 +18,7 @@ import java.util.Base64;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
@@ -73,7 +74,7 @@ public class AppInstallationTokenProvider implements GitHubTokenProvider {
 				.retrieve()
 				.body(InstallationToken.class));
 		if (fresh == null || fresh.token() == null || fresh.expiresAt() == null) {
-			throw new GitHubException("GitHub returned no installation token", 0, null);
+			throw GitHubException.noResponse("GitHub returned no installation token", null);
 		}
 		cached = fresh;
 		return fresh.token();
@@ -91,7 +92,7 @@ public class AppInstallationTokenProvider implements GitHubTokenProvider {
 			return header + "." + payload + "." + base64Url(signature.sign());
 		}
 		catch (GeneralSecurityException e) {
-			throw new GitHubException("Could not sign the GitHub App JWT: " + e.getMessage(), 0, e);
+			throw GitHubException.configuration("Could not sign the GitHub App JWT: " + e.getMessage(), e);
 		}
 	}
 
@@ -114,8 +115,8 @@ public class AppInstallationTokenProvider implements GitHubTokenProvider {
 				.retrieve()
 				.body(Installation[].class));
 		if (all == null || all.length != 1) {
-			throw new GitHubException("Expected the App to be installed exactly once but found " + (all == null ? 0 : all.length)
-					+ "; set GITHUB_APP_INSTALLATION_ID", 0, null);
+			throw GitHubException.configuration("Expected the App to be installed exactly once but found " + (all == null ? 0 : all.length)
+					+ "; set GITHUB_APP_INSTALLATION_ID", null);
 		}
 		installationId = all[0].id();
 		return installationId;
@@ -126,19 +127,19 @@ public class AppInstallationTokenProvider implements GitHubTokenProvider {
 			return privateKey;
 		}
 		if (app.privateKeyPath().isBlank()) {
-			throw new GitHubException("GITHUB_APP_PRIVATE_KEY_PATH is not set", 0, null);
+			throw GitHubException.configuration("GITHUB_APP_PRIVATE_KEY_PATH is not set", null);
 		}
 		try {
 			String pem = Files.readString(Path.of(app.privateKeyPath()));
 			if (pem.contains("BEGIN RSA PRIVATE KEY")) {
-				throw new GitHubException("The App key is PKCS#1; convert it to PKCS#8 with 'openssl pkcs8 -topk8 -nocrypt' (pitfalls §6)", 0, null);
+				throw GitHubException.configuration("The App key is PKCS#1; convert it to PKCS#8 with 'openssl pkcs8 -topk8 -nocrypt' (pitfalls §6)", null);
 			}
 			String base64 = pem.replaceAll("-----(BEGIN|END) PRIVATE KEY-----", "").replaceAll("\\s", "");
 			privateKey = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(base64)));
 			return privateKey;
 		}
 		catch (IOException | GeneralSecurityException | IllegalArgumentException e) {
-			throw new GitHubException("Cannot read the GitHub App private key at " + app.privateKeyPath() + ": " + e.getClass().getSimpleName(), 0, e);
+			throw GitHubException.configuration("Cannot read the GitHub App private key at " + app.privateKeyPath() + ": " + e.getClass().getSimpleName(), e);
 		}
 	}
 
@@ -150,6 +151,9 @@ public class AppInstallationTokenProvider implements GitHubTokenProvider {
 			int status = e.getStatusCode().value();
 			String hint = status == 401 ? "JWT rejected (wrong App ID, wrong key, or clock drift)" : status == 404 ? "App or installation not found" : "unexpected response";
 			throw new GitHubException("GitHub " + status + " for " + what + ": " + hint, status, e);
+		}
+		catch (RestClientException e) {
+			throw GitHubException.noResponse("No usable response from GitHub for " + what, e);
 		}
 	}
 }

@@ -3,9 +3,6 @@ package io.github.rahu09.prreviewer.webhook;
 import static io.github.rahu09.prreviewer.webhook.WebhookTestData.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -49,9 +46,6 @@ class WebhookIntakeAtomicityTest {
 	@MockitoBean
 	ReviewSettings settings;
 
-	@MockitoBean
-	InProcessReviewStarter starter;
-
 	private long count(String sql, Object id) {
 		return jdbc.sql(sql).param("id", id).query(Long.class).single();
 	}
@@ -75,7 +69,6 @@ class WebhookIntakeAtomicityTest {
 
 		assertThat(count("SELECT count(*) FROM webhook_deliveries WHERE delivery_id = :id", id)).isZero();
 		assertThat(count("SELECT count(*) FROM review_requests WHERE pr_number = :id", pr)).isZero();
-		verify(starter, never()).onReviewRequested(any());
 
 		// GitHub's redelivery (same delivery id) now goes through: nothing was half-stored.
 		mvc.perform(delivery).andExpect(jsonPath("$.outcome").value("ACCEPTED"));

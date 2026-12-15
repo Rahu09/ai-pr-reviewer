@@ -2,6 +2,7 @@ package io.github.rahu09.prreviewer.queue;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Optional;
@@ -22,6 +23,14 @@ public class JdbcReviewRequestRepository implements ReviewRequestRepository {
 
 	/** Key of the transaction-level advisory lock that serialises claims. Any fixed number unique to this app works. */
 	static final long CLAIM_LOCK_KEY = 0x5052_5251_0001L; // "PRRQ" + 1
+
+	private static final int MAX_ERROR_CHARS = 1000;
+
+	/** Intake supersedes a PR's older QUEUED requests, so one that is QUEUED while another is RUNNING arrived later. */
+	private static final String NEWER_REQUEST_WAITS = """
+			EXISTS (SELECT 1 FROM review_requests n
+			        WHERE n.repo = review_requests.repo AND n.pr_number = review_requests.pr_number
+			          AND n.id <> review_requests.id AND n.status = 'QUEUED')""";
 
 	private final JdbcClient jdbc;
 	private final TransactionTemplate claimTx;
@@ -70,8 +79,8 @@ public class JdbcReviewRequestRepository implements ReviewRequestRepository {
 	}
 
 	/*
-	 * 1. The advisory lock makes claims take turns (cheap at about one claim a second, and it makes the daily cap of
-	 *    Chunk 13 exact).
+	 * 1. The advisory lock makes claims take turns (cheap at about one claim a second), so the daily cap is exact: no
+	 *    other claim can take a slot between the count and this one.
 	 * 2. ONE statement picks and updates the row: a SELECT followed by a separate UPDATE would let two workers pick the
 	 *    same row. SKIP LOCKED makes a second claimer pass over a row another transaction holds, instead of waiting.
 	 * 3. NOT EXISTS skips PRs that already have a RUNNING request; the partial unique index is the real guarantee. A
@@ -79,10 +88,11 @@ public class JdbcReviewRequestRepository implements ReviewRequestRepository {
 	 *    Postgres transaction is unusable once a statement failed.
 	 */
 	@Override
-	public Optional<ReviewRequest> claimNext() {
+	public Optional<ReviewRequest> claimNext(int dailyCap) {
 		try {
 			return claimTx.execute(_ -> {
 				jdbc.sql("SELECT pg_advisory_xact_lock(:key)").param("key", CLAIM_LOCK_KEY).query().listOfRows(); // returns void
+				skipOverDailyCap(dailyCap);
 				return jdbc.sql("""
 						UPDATE review_requests
 						SET status = 'RUNNING', locked_at = now(), claim_id = :claimId, attempts = attempts + 1,
@@ -106,6 +116,116 @@ public class JdbcReviewRequestRepository implements ReviewRequestRepository {
 			log.warn("Claim refused by the one-running-request-per-PR index; nothing claimed: {}", e.getMostSpecificCause().getMessage());
 			return Optional.empty();
 		}
+	}
+
+	/** Must run under the advisory lock. SKIP LOCKED: a row an intake transaction is changing is looked at next time. */
+	private void skipOverDailyCap(int dailyCap) {
+		int skipped = jdbc.sql("""
+				UPDATE review_requests
+				SET status = 'SKIPPED', last_error = :reason, updated_at = now()
+				WHERE id IN (
+				    SELECT id FROM review_requests
+				    WHERE status = 'QUEUED' AND next_attempt_at <= now() AND first_claimed_at IS NULL
+				    FOR UPDATE SKIP LOCKED)
+				  AND (SELECT count(*) FROM review_requests
+				       WHERE first_claimed_at >= date_trunc('day', now(), 'UTC')) >= :cap
+				""")
+				.param("reason", "daily cap of " + dailyCap + " reviews reached")
+				.param("cap", dailyCap)
+				.update();
+		if (skipped > 0) {
+			log.warn("Daily cap of {} reviews reached: {} request(s) skipped", dailyCap, skipped);
+		}
+	}
+
+	@Override
+	public boolean stillHeld(ReviewRequest claim) {
+		return jdbc.sql("SELECT count(*) FROM review_requests WHERE id = :id AND claim_id = :claimId")
+				.param("id", claim.id())
+				.param("claimId", claim.claimId())
+				.query(Integer.class).single() == 1;
+	}
+
+	@Override
+	public boolean attachRun(ReviewRequest claim, UUID runId) {
+		return jdbc.sql("UPDATE review_requests SET latest_run_id = :runId, updated_at = now() WHERE id = :id AND claim_id = :claimId")
+				.param("id", claim.id())
+				.param("claimId", claim.claimId())
+				.param("runId", runId)
+				.update() == 1;
+	}
+
+	@Override
+	public boolean finish(ReviewRequest claim, RequestStatus status, String reason) {
+		return jdbc.sql("""
+				UPDATE review_requests
+				SET status = :status, last_error = :reason, claim_id = NULL, locked_at = NULL, updated_at = now()
+				WHERE id = :id AND claim_id = :claimId
+				""")
+				.param("id", claim.id())
+				.param("claimId", claim.claimId())
+				.param("status", status.name())
+				.param("reason", truncate(reason))
+				.update() == 1;
+	}
+
+	@Override
+	public boolean retryLater(ReviewRequest claim, Duration delay, String error) {
+		return jdbc.sql("""
+				UPDATE review_requests
+				SET status = CASE WHEN %s THEN 'SUPERSEDED' ELSE 'QUEUED' END,
+				    next_attempt_at = now() + :delayMs * interval '1 millisecond', last_error = :error,
+				    claim_id = NULL, locked_at = NULL, updated_at = now()
+				WHERE id = :id AND claim_id = :claimId
+				""".formatted(NEWER_REQUEST_WAITS))
+				.param("id", claim.id())
+				.param("claimId", claim.claimId())
+				.param("delayMs", delay.toMillis())
+				.param("error", truncate(error))
+				.update() == 1;
+	}
+
+	@Override
+	public boolean release(ReviewRequest claim) {
+		return jdbc.sql("""
+				UPDATE review_requests
+				SET status = CASE WHEN %s THEN 'SUPERSEDED' ELSE 'QUEUED' END,
+				    attempts = attempts - 1, next_attempt_at = now(),
+				    claim_id = NULL, locked_at = NULL, updated_at = now()
+				WHERE id = :id AND claim_id = :claimId
+				""".formatted(NEWER_REQUEST_WAITS))
+				.param("id", claim.id())
+				.param("claimId", claim.claimId())
+				.update() == 1;
+	}
+
+	@Override
+	public int recoverExpired(Duration lease, int maxAttempts) {
+		return jdbc.sql("""
+				UPDATE review_requests
+				SET status = CASE WHEN %s THEN 'SUPERSEDED' WHEN attempts >= :maxAttempts THEN 'FAILED' ELSE 'QUEUED' END,
+				    last_error = 'lease expired during attempt ' || attempts || ': the worker died or was too slow',
+				    next_attempt_at = now(), claim_id = NULL, locked_at = NULL, updated_at = now()
+				WHERE status = 'RUNNING' AND locked_at < now() - :leaseMs * interval '1 millisecond'
+				""".formatted(NEWER_REQUEST_WAITS))
+				.param("leaseMs", lease.toMillis())
+				.param("maxAttempts", maxAttempts)
+				.update();
+	}
+
+	@Override
+	public boolean requeueFailed(UUID id) {
+		return jdbc.sql("""
+				UPDATE review_requests
+				SET status = 'QUEUED', attempts = 0, next_attempt_at = now(), last_error = NULL, updated_at = now()
+				WHERE id = :id AND status = 'FAILED'
+				""")
+				.param("id", id)
+				.update() == 1;
+	}
+
+	private static String truncate(String text) {
+		return text == null || text.length() <= MAX_ERROR_CHARS ? text : text.substring(0, MAX_ERROR_CHARS);
 	}
 
 	@Override
