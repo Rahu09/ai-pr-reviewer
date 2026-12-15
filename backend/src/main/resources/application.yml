@@ -73,6 +73,9 @@ reviewer:
     similarity-threshold: 0.20
     candidates: 8
     keep: 3
+    # Keyword (BM25) candidates added after the 8 vector ones (ADR-0024). Off: the c1 round found no extra bugs, only
+    # more "missing test" findings and +10-17% cost. Set 4 to reproduce that round.
+    keyword-candidates: 0
 
   # Jev relevance ranking (Chunk 9, PLAN §7, ADR-0007), used when the mode is JEV. Without a key, JEV falls back to
   # similarity and the run records why. The key lives in .env only (never in this file).
@@ -86,6 +89,9 @@ reviewer:
     backoff: 500ms
     min-score: 2.0
     max-change-chars: 4000
+    # Circuit breaker (ADR-0007 addendum): after 3 reviews in a row fell back, skip Jev for 2 minutes, then let one try.
+    breaker-threshold: 3
+    breaker-open-for: 2m
 
   github:
     pat: ${GITHUB_PAT:}

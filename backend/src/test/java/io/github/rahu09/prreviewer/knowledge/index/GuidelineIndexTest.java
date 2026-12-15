@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.rahu09.prreviewer.StubReviewGeneratorConfiguration;
 import io.github.rahu09.prreviewer.TestcontainersConfiguration;
 import io.github.rahu09.prreviewer.knowledge.FakeEmbedder;
+import io.github.rahu09.prreviewer.knowledge.KnowledgeProperties;
 import io.github.rahu09.prreviewer.knowledge.TestKnowledge;
 import io.github.rahu09.prreviewer.knowledge.model.GuidelineDocs;
 import io.github.rahu09.prreviewer.knowledge.model.RetrievedChunk;
@@ -138,6 +139,51 @@ class GuidelineIndexTest {
 		assertThat(hits).first().extracting(RetrievedChunk::ruleId).isEqualTo("ERR-02");
 		assertThat(hits).extracting(RetrievedChunk::similarity).isSortedAccordingTo((x, y) -> Double.compare(y, x));
 		assertThat(hits.getFirst().similarity()).isBetween(0.0, 1.0);
+	}
+
+	private static final String BOXED = """
+			## COD-05 Compare boxed numbers with equals
+			`Integer` and `Long` are compared with `equals`, never with `==`.
+			""";
+
+	private KnowledgeRetriever retriever(int candidates, int keywordCandidates) {
+		var p = TestKnowledge.PROPERTIES;
+		return new KnowledgeRetriever(embedder, repository, new KnowledgeProperties(p.mode(), p.similarityThreshold(), candidates,
+				Math.min(p.keep(), candidates), keywordCandidates, p.guidelinePaths(), p.fixtureGuidelinesDir()));
+	}
+
+	@Test
+	void keywordCandidatesComeAfterTheUnchangedVectorOnesWithTheirRealSimilarity() {
+		String repo = repo("keyword");
+		var index = ingestor().ingest(new GuidelineDocs(repo, "s", Map.of("docs/api.md", API, "docs/err.md", ERR, "docs/cod.md", BOXED)));
+		List<String> queries = List.of("catch exception ignore return default caller");
+		String change = "if (order.limit() == customer.limit()) {";
+
+		var vectorOnly = retriever(1, 0).candidates(repo, index.indexVersion(), queries, change);
+		var hybrid = retriever(1, 2).candidates(repo, index.indexVersion(), queries, change);
+		var everything = retriever(10, 0).candidates(repo, index.indexVersion(), queries);
+
+		assertThat(vectorOnly).hasSize(1);
+		assertThat(hybrid.getFirst()).isEqualTo(vectorOnly.getFirst());
+		// Only COD-05 shares a term with the change (`==`); the others are not added just to fill the slots.
+		assertThat(hybrid).extracting(RetrievedChunk::ruleId).containsExactly(vectorOnly.getFirst().ruleId(), "COD-05");
+		double realSimilarity = everything.stream().filter(c -> c.ruleId().equals("COD-05")).findFirst().orElseThrow().similarity();
+		assertThat(hybrid.get(1).similarity()).isEqualTo(realSimilarity);
+	}
+
+	@Test
+	void keywordCandidatesNeverRepeatAVectorOneOrCrossRepos() {
+		String repoA = repo("kw-a");
+		String repoB = repo("kw-b");
+		var a = ingestor().ingest(new GuidelineDocs(repoA, "s", Map.of("docs/api.md", API, "docs/err.md", ERR)));
+		ingestor().ingest(new GuidelineDocs(repoB, "s", Map.of("docs/cod.md", BOXED)));
+		String change = "if (order.limit() == customer.limit()) { @Valid OrderRequest request }";
+
+		var hits = retriever(2, 4).candidates(repoA, a.indexVersion(), List.of("validate request body"), change);
+
+		List<UUID> idsOfA = jdbc.sql("SELECT id FROM guideline_chunks WHERE repo = :repo").param("repo", repoA).query(UUID.class).list();
+		assertThat(hits).extracting(RetrievedChunk::id).doesNotHaveDuplicates().allMatch(idsOfA::contains);
+		assertThat(hits).extracting(RetrievedChunk::ruleId).doesNotContain("COD-05");
 	}
 
 	private int rows(String repo) {

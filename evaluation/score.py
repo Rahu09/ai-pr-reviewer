@@ -201,6 +201,52 @@ def matched_expected(fixture: str, variant: str, report: dict, labels: dict) -> 
     return hits
 
 
+def stage_metrics(variant: str, records: dict, labels: dict) -> dict | None:
+    """Where each expected rule of a buggy run is lost (journal 10c): not a candidate, dropped by the ranker, or kept
+    in the prompt; and whether the bug was found anyway. Recall@8 alone can rise without any finding changing (c1).
+    None for variant A, which retrieves nothing."""
+    runs = [(fx, r) for fx, _, r in runs_of(variant, records)
+            if r["report"]["expected"]["kind"] == "buggy" and r["report"].get("retrieval", {}).get("mode") not in (None, "NONE")]
+    if not runs:
+        return None
+    s = {"expected": 0, "not_candidate": 0, "dropped": 0, "kept": 0, "found": 0, "found_kept": 0, "found_without_rule": 0,
+         "kept_not_found": 0, "unlabelled": 0}
+    for fx, r in runs:
+        report = r["report"]
+        candidates = {c["ruleId"] for c in report["retrieval"].get("candidates", [])}
+        kept = {c["ruleId"] for c in report["retrieval"].get("selected", [])}
+        found = matched_expected(fx, variant, report, labels)
+        s["unlabelled"] += sum(1 for f in report["findings"]
+                               if f["status"] in REPORTED and finding_key(fx, variant, f) not in labels)
+        for rule in (e["ruleId"] for e in report["expected"]["expectedFindings"]):
+            s["expected"] += 1
+            stage = "kept" if rule in kept else "dropped" if rule in candidates else "not_candidate"
+            s[stage] += 1
+            if rule in found:
+                s["found"] += 1
+                s["found_kept" if stage == "kept" else "found_without_rule"] += 1
+            elif stage == "kept":
+                s["kept_not_found"] += 1
+    return s
+
+
+def stage_lines(records: dict, labels: dict, variants: list[str]) -> list[str]:
+    stages = [(v, stage_metrics(v, records, labels)) for v in variants]
+    stages = [(v, s) for v, s in stages if s]
+    if not stages:
+        return []
+    lines = ["", "## Where expected rules are lost (buggy runs)", "",
+             "| stage | " + " | ".join(v for v, _ in stages) + " |", "|---|" + "---|" * len(stages)]
+    for name, key in (("expected rules", "expected"), ("not among the candidates", "not_candidate"),
+                      ("candidate, dropped by the ranker", "dropped"), ("kept in the prompt", "kept"),
+                      ("bug found, rule kept", "found_kept"), ("bug found without its rule in the prompt", "found_without_rule"),
+                      ("rule kept, bug not found", "kept_not_found")):
+        lines.append(f"| {name} | " + " | ".join(str(s[key]) for _, s in stages) + " |")
+    lines.append("Read top-down: a retrieval change only helps if rules move from the first two rows into \"kept\", and "
+                 "only matters if that turns \"bug not found\" into \"found\".")
+    return lines
+
+
 def runs_of(variant: str, records: dict) -> list[tuple[str, int, dict]]:
     return [(fx, rep, r) for (fx, v, rep), r in sorted(records.items()) if v == variant]
 
@@ -552,7 +598,7 @@ def markdown(dataset: str, records: dict, metrics: list[dict], jev: dict | None,
                              f"{len(p['losses'])} ({', '.join(p['losses']) or '–'}) | {p['ties']} | {p_value} |")
             lines.append("p is the chance of a split at least this uneven if neither variant is really better; "
                          "below 0.05 is the usual bar, and ties carry no information.")
-        lines += severity_lines(records, labels, variants) + repeat_lines(records, labels)
+        lines += stage_lines(records, labels, variants) + severity_lines(records, labels, variants) + repeat_lines(records, labels)
 
     if jev:
         if jev["unlabelled"]:
@@ -608,7 +654,8 @@ def compare_rounds(dataset: str, base: str, new: str) -> str:
                       "metrics": variant_metrics(variant, records, labels),
                       "severity": severity_metrics(variant, records, labels),
                       "split": split_by_kind(variant, records, labels),
-                      "rates": hit_rates(variant, records, labels)})
+                      "rates": hit_rates(variant, records, labels),
+                      "stages": stage_metrics(variant, records, labels)})
     b, n = sides
     pending = b["metrics"]["unlabelled"] + n["metrics"]["unlabelled"]
     common = sorted(set(b["rates"]) & set(n["rates"]))
@@ -633,6 +680,10 @@ def compare_rounds(dataset: str, base: str, new: str) -> str:
     both("HIGH expected bugs only in the summary", lambda s: f"{s['severity']['high_summary_only']} of {s['severity']['high_found']}")
     both("final severity = answer key", lambda s: f"{fmt(s['severity']['agree'])} of {s['severity']['judged']}")
     both("floor raised severity: correct / wrong findings", lambda s: f"{s['severity']['floor_tp']} / {s['severity']['floor_fp']}")
+    if b["stages"] and n["stages"]:
+        both("expected rule: not a candidate / dropped by ranker / kept",
+             lambda s: f"{s['stages']['not_candidate']} / {s['stages']['dropped']} / {s['stages']['kept']}")
+        both("bug found without its rule in the prompt", lambda s: str(s["stages"]["found_without_rule"]))
     both("findings reported / run", lambda s: fmt(s["metrics"]["reported"] / s["metrics"]["runs"], "num"))
     both("LLM output tokens / review", lambda s: fmt(s["metrics"]["llm_out"], "int"))
     both("provider cost / review (USD)", lambda s: fmt(s["metrics"]["cost"], "usd"))

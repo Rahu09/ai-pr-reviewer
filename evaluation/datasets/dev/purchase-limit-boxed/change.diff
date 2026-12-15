@@ -15,10 +15,10 @@ index 103cb47..7e39fdc 100644
  	ProblemDetail notFound(OrderNotFoundException e) {
  		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
 diff --git a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
-index 3accffe..06940e9 100644
+index 3accffe..cb49ef1 100644
 --- a/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
 +++ b/src/main/java/io/github/rahu09/orderservice/order/OrderService.java
-@@ -8,12 +8,16 @@ import org.springframework.stereotype.Service;
+@@ -8,12 +8,15 @@ import org.springframework.stereotype.Service;
  public class OrderService {
  
  	private final OrderRepository repository;
@@ -31,8 +31,7 @@ index 3accffe..06940e9 100644
  	}
  
  	public Order create(CreateOrderRequest request) {
-+		request.items().stream().map(CreateOrderRequest.Item::sku).distinct()
-+				.forEach(sku -> limits.claim(request.customerId(), sku));
++		limits.claimAll(request.customerId(), request.items().stream().map(CreateOrderRequest.Item::sku).distinct().toList());
  		var items = request.items().stream()
  				.map(i -> new OrderItem(i.sku(), i.quantity(), i.unitPrice()))
  				.toList();
@@ -52,12 +51,14 @@ index 0000000..5c18186
 +}
 diff --git a/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java b/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java
 new file mode 100644
-index 0000000..0f185ba
+index 0000000..27b6391
 --- /dev/null
 +++ b/src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,56 @@
 +package io.github.rahu09.orderservice.order;
 +
++import java.util.ArrayList;
++import java.util.List;
 +import java.util.Map;
 +import java.util.concurrent.ConcurrentHashMap;
 +import org.springframework.stereotype.Component;
@@ -85,6 +86,29 @@ index 0000000..0f185ba
 +			}
 +			return count + 1;
 +		});
++	}
++
++	/**
++	 * Claims every SKU of one order, or none of them: when a later SKU is at its limit, the earlier claims are given
++	 * back before the exception reaches the caller, so a rejected order never uses up the customer's other limits.
++	 */
++	public void claimAll(String customerId, List<String> skus) {
++		List<String> claimed = new ArrayList<>();
++		try {
++			for (String sku : skus) {
++				claim(customerId, sku);
++				claimed.add(sku);
++			}
++		}
++		catch (PurchaseLimitException e) {
++			claimed.forEach(sku -> ordersPlaced.computeIfPresent(customerId + "/" + sku, (_, placed) -> placed - 1));
++			throw e;
++		}
++	}
++
++	/** How many orders of {@code sku} the customer has placed so far (for tests). */
++	int placed(String customerId, String sku) {
++		return ordersPlaced.getOrDefault(customerId + "/" + sku, 0);
 +	}
 +}
 diff --git a/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java b/src/test/java/io/github/rahu09/orderservice/order/OrderControllerTest.java
@@ -130,15 +154,17 @@ index c7b2f7b..243f1b3 100644
  		assertThatThrownBy(() -> service.get(UUID.randomUUID())).isInstanceOf(OrderNotFoundException.class);
 diff --git a/src/test/java/io/github/rahu09/orderservice/order/PurchaseLimitsTest.java b/src/test/java/io/github/rahu09/orderservice/order/PurchaseLimitsTest.java
 new file mode 100644
-index 0000000..f1e7b5a
+index 0000000..7f27692
 --- /dev/null
 +++ b/src/test/java/io/github/rahu09/orderservice/order/PurchaseLimitsTest.java
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,38 @@
 +package io.github.rahu09.orderservice.order;
 +
++import static org.assertj.core.api.Assertions.assertThat;
 +import static org.assertj.core.api.Assertions.assertThatCode;
 +import static org.assertj.core.api.Assertions.assertThatThrownBy;
 +
++import java.util.List;
 +import org.junit.jupiter.api.Test;
 +
 +class PurchaseLimitsTest {
@@ -158,5 +184,15 @@ index 0000000..f1e7b5a
 +
 +		assertThatCode(() -> limits.claim("c-2", "sku-free-sample")).doesNotThrowAnyException();
 +		assertThatThrownBy(() -> limits.claim("c-1", "sku-free-sample")).isInstanceOf(PurchaseLimitException.class);
++	}
++
++	@Test
++	void aRejectedOrderGivesBackItsEarlierClaims() {
++		limits.claim("c-1", "sku-free-sample");
++
++		assertThatThrownBy(() -> limits.claimAll("c-1", List.of("sku-daily-box", "sku-free-sample")))
++				.isInstanceOf(PurchaseLimitException.class);
++		assertThat(limits.placed("c-1", "sku-daily-box")).isZero();
++		assertThat(limits.placed("c-1", "sku-free-sample")).isEqualTo(1);
 +	}
 +}

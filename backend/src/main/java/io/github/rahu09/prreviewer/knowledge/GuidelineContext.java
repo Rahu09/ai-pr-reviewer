@@ -58,7 +58,7 @@ public class GuidelineContext implements EvidenceSelector {
 		if (index.chunks() == 0 || queries.isEmpty()) {
 			return new EvidenceSet(mode, index.indexVersion(), String.join("\n---\n", queries), List.of(), List.of(), null);
 		}
-		List<RetrievedChunk> candidates = retriever.candidates(docs.repo(), index.indexVersion(), queries);
+		List<RetrievedChunk> candidates = retriever.candidates(docs.repo(), index.indexVersion(), queries, KnowledgeRetriever.keywordText(reviewed));
 		String query = String.join("\n---\n", queries);
 		RankingOutcome ranking = ranker.rank(reviewed, candidates);
 		String how = switch (ranking) {

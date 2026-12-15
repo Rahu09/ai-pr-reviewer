@@ -1,5 +1,7 @@
 package io.github.rahu09.orderservice.order;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
@@ -27,5 +29,28 @@ public class PurchaseLimits {
 			}
 			return count + 1;
 		});
+	}
+
+	/**
+	 * Claims every SKU of one order, or none of them: when a later SKU is at its limit, the earlier claims are given
+	 * back before the exception reaches the caller, so a rejected order never uses up the customer's other limits.
+	 */
+	public void claimAll(String customerId, List<String> skus) {
+		List<String> claimed = new ArrayList<>();
+		try {
+			for (String sku : skus) {
+				claim(customerId, sku);
+				claimed.add(sku);
+			}
+		}
+		catch (PurchaseLimitException e) {
+			claimed.forEach(sku -> ordersPlaced.computeIfPresent(customerId + "/" + sku, (_, placed) -> placed - 1));
+			throw e;
+		}
+	}
+
+	/** How many orders of {@code sku} the customer has placed so far (for tests). */
+	int placed(String customerId, String sku) {
+		return ordersPlaced.getOrDefault(customerId + "/" + sku, 0);
 	}
 }

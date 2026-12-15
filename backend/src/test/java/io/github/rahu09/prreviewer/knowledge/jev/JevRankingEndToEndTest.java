@@ -103,12 +103,16 @@ class JevRankingEndToEndTest {
 	@Autowired
 	JdbcClient jdbc;
 
+	@Autowired
+	JevCircuitBreaker breaker;
+
 	private final JsonMapper json = JsonMapper.builder().build();
 
 	@BeforeEach
 	void reset() {
 		behaviour.set(Jev.SCORES);
 		requests.set(0);
+		breaker.reset(); // the context is shared: failures in one test must not open the circuit for the next
 	}
 
 	private ReviewOutcome reviewInJevMode(String fixture) {

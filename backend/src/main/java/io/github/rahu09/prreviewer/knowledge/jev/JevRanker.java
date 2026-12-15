@@ -27,7 +27,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>If Jev is not configured or any call fails for good, the whole ranking falls back to {@link SimilarityRanker}
  * and says why ({@link FellBack}). Mixing Jev scores for some candidates with similarity for others would compare
- * two different scales, so a partial answer is recorded but not used.
+ * two different scales, so a partial answer is recorded but not used. After several fallbacks in a row,
+ * {@link JevCircuitBreaker} skips Jev for a while, so an outage doesn't slow every review down.
  */
 @Component
 public class JevRanker implements ContextRanker {
@@ -54,23 +55,37 @@ public class JevRanker implements ContextRanker {
 	private final SimilarityRanker fallback;
 	private final JevProperties properties;
 	private final int keep;
+	private final JevCircuitBreaker breaker;
 
 	@Autowired
-	public JevRanker(JevClient jev, SimilarityRanker fallback, JevProperties properties, KnowledgeProperties knowledge) {
-		this((RelevanceScorer) jev, fallback, properties, knowledge.keep());
+	public JevRanker(JevClient jev, SimilarityRanker fallback, JevProperties properties, KnowledgeProperties knowledge,
+			JevCircuitBreaker breaker) {
+		this((RelevanceScorer) jev, fallback, properties, knowledge.keep(), breaker);
 	}
 
 	JevRanker(RelevanceScorer jev, SimilarityRanker fallback, JevProperties properties, int keep) {
+		this(jev, fallback, properties, keep, new JevCircuitBreaker(properties));
+	}
+
+	JevRanker(RelevanceScorer jev, SimilarityRanker fallback, JevProperties properties, int keep, JevCircuitBreaker breaker) {
 		this.jev = jev;
 		this.fallback = fallback;
 		this.properties = properties;
 		this.keep = keep;
+		this.breaker = breaker;
 	}
 
 	@Override
 	public RankingOutcome rank(List<FileDiff> reviewed, List<RetrievedChunk> candidates) {
 		if (!properties.configured()) {
 			return new FellBack("TYPESAFE_API_KEY is not set", null, fallback.select(candidates), List.of());
+		}
+		if (candidates.isEmpty()) {
+			return new Ranked(RankingOutcome.Ranker.JEV, null, List.of(), List.of()); // nothing to ask: no call, no breaker news
+		}
+		var skip = breaker.skipReason();
+		if (skip.isPresent()) {
+			return new FellBack(skip.get(), null, fallback.select(candidates), List.of());
 		}
 		String change = changeText(reviewed, properties.maxChangeChars());
 		// mapConcurrent runs each call on its own virtual thread, at most `concurrency` at once, and keeps input order.
@@ -85,8 +100,10 @@ public class JevRanker implements ContextRanker {
 		if (!failed.isEmpty()) {
 			String reason = "%d of %d Jev calls failed; first: %s".formatted(failed.size(), calls.size(), failed.getFirst().error());
 			log.warn("Jev ranking fell back to similarity: {}", reason);
+			breaker.recordFailure();
 			return new FellBack(reason, model.isEmpty() ? null : model, fallback.select(candidates), decisions);
 		}
+		breaker.recordSuccess();
 		List<RetrievedChunk> kept = scored.stream()
 				.filter(s -> s.score().score() >= properties.minScore())
 				.sorted(BEST_FIRST)

@@ -179,4 +179,38 @@ class JevRankerTest {
 		assertThat(outcome).isInstanceOf(Ranked.class);
 		assertThat(outcome.kept()).isEmpty();
 	}
+
+	@Test
+	void afterThreeFailedRankingsJevIsNotCalledUntilTheCircuitCloses() {
+		var calls = new AtomicInteger();
+		RelevanceScorer down = (_, _) -> {
+			calls.incrementAndGet();
+			throw new JevException("Jev returned HTTP 503", 503, null);
+		};
+		var ranker = ranker(down);
+		var files = DiffParser.parse(DIFF).files();
+		for (int i = 0; i < 3; i++) {
+			ranker.rank(files, CANDIDATES);
+		}
+		int callsWhileClosed = calls.get();
+
+		var outcome = ranker.rank(files, CANDIDATES);
+
+		assertThat(callsWhileClosed).isEqualTo(3 * CANDIDATES.size());
+		assertThat(calls.get()).as("no call while open").isEqualTo(callsWhileClosed);
+		assertThat(outcome).isInstanceOfSatisfying(FellBack.class, f -> {
+			assertThat(f.reason()).contains("Jev circuit open");
+			assertThat(f.kept()).isEqualTo(SIMILARITY.select(CANDIDATES));
+			assertThat(f.decisions()).isEmpty();
+		});
+	}
+
+	@Test
+	void noCandidatesMeansNoCallAndNoBreakerNews() {
+		var outcome = ranker((_, _) -> {
+			throw new AssertionError("must not be called");
+		}).rank(DiffParser.parse(DIFF).files(), List.of());
+
+		assertThat(outcome).isInstanceOfSatisfying(Ranked.class, r -> assertThat(r.kept()).isEmpty());
+	}
 }

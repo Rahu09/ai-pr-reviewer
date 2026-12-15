@@ -16,8 +16,7 @@ public class OrderService {
 	}
 
 	public Order create(CreateOrderRequest request) {
-		request.items().stream().map(CreateOrderRequest.Item::sku).distinct()
-				.forEach(sku -> limits.claim(request.customerId(), sku));
+		limits.claimAll(request.customerId(), request.items().stream().map(CreateOrderRequest.Item::sku).distinct().toList());
 		var items = request.items().stream()
 				.map(i -> new OrderItem(i.sku(), i.quantity(), i.unitPrice()))
 				.toList();

@@ -4,12 +4,12 @@
   "kind": "buggy",
   "sourceBranch": "feature/purchase-limit-boxed",
   "baseBranch": "main",
-  "headSha": "33d5411cfaad08f9bbd8ca5371dc35ff8b811093",
+  "headSha": "77453a9c6f23e8607ac42c1200fd43791488f62a",
   "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
   "expectedFindings": [
     {
       "file": "src/main/java/io/github/rahu09/orderservice/order/PurchaseLimits.java",
-      "line": 25,
+      "line": 27,
       "category": "CORRECTNESS",
       "ruleId": "COD-05",
       "why": "count and max are Integer, so == compares references: it works for the free sample (1, cached) but never matches 365 (outside the Integer cache), so the daily-box limit is never enforced. The tests only use the limit of 1.",

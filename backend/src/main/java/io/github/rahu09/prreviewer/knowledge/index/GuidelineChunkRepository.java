@@ -3,6 +3,8 @@ package io.github.rahu09.prreviewer.knowledge.index;
 import io.github.rahu09.prreviewer.knowledge.model.GuidelineChunk;
 import io.github.rahu09.prreviewer.knowledge.model.RetrievedChunk;
 import io.github.rahu09.prreviewer.review.model.Severity;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -86,15 +88,54 @@ public class GuidelineChunkRepository {
 				.param("repo", repo)
 				.param("version", indexVersion)
 				.param("limit", limit)
-				.query((rs, _) -> new RetrievedChunk(
-						rs.getObject("id", UUID.class),
-						rs.getString("source_path"),
-						rs.getString("rule_id"),
-						rs.getString("heading"),
-						rs.getString("content"),
-						rs.getDouble("similarity"),
-						Severity.parse(rs.getString("severity")).orElse(null)))
+				.query(GuidelineChunkRepository::chunk)
 				.list();
+	}
+
+	/**
+	 * Every chunk of one index, in position order, for keyword scoring (ADR-0024). No query vector is involved, so
+	 * {@code similarity} is 0 here; {@link #scored} gives the real one for the chunks that are kept.
+	 */
+	public List<RetrievedChunk> all(String repo, String indexVersion) {
+		return jdbc.sql("""
+				SELECT id, source_path, rule_id, heading, content, severity, 0.0 AS similarity
+				FROM guideline_chunks
+				WHERE repo = :repo AND index_version = :version
+				ORDER BY position
+				""")
+				.param("repo", repo)
+				.param("version", indexVersion)
+				.query(GuidelineChunkRepository::chunk)
+				.list();
+	}
+
+	/** The given chunks of one index with their similarity to {@code query}; IDs outside the index are ignored. */
+	public List<RetrievedChunk> scored(String repo, String indexVersion, float[] query, List<UUID> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		return jdbc.sql("""
+				SELECT id, source_path, rule_id, heading, content, severity, 1 - (embedding <=> CAST(:q AS vector)) AS similarity
+				FROM guideline_chunks
+				WHERE repo = :repo AND index_version = :version AND id IN (:ids)
+				""")
+				.param("q", vectorLiteral(query))
+				.param("repo", repo)
+				.param("version", indexVersion)
+				.param("ids", ids)
+				.query(GuidelineChunkRepository::chunk)
+				.list();
+	}
+
+	private static RetrievedChunk chunk(ResultSet rs, int rowNum) throws SQLException {
+		return new RetrievedChunk(
+				rs.getObject("id", UUID.class),
+				rs.getString("source_path"),
+				rs.getString("rule_id"),
+				rs.getString("heading"),
+				rs.getString("content"),
+				rs.getDouble("similarity"),
+				Severity.parse(rs.getString("severity")).orElse(null));
 	}
 
 	static String vectorLiteral(float[] vector) {

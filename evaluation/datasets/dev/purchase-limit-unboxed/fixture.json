@@ -4,7 +4,7 @@
   "kind": "clean",
   "sourceBranch": "clean/purchase-limit-unboxed",
   "baseBranch": "main",
-  "headSha": "6d196415b41135191cb4a1cc39285f95ce350d62",
+  "headSha": "38a3e677f09a796c86b3d46bdc10088cb86e7dc0",
   "baseSha": "869d834cc35338a082b4e4f7891bf012e9b15adb",
   "expectedFindings": [],
   "expectedRuleIds": []

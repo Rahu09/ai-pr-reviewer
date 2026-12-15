@@ -217,6 +217,25 @@ class ScoreTest(unittest.TestCase):
     def test_buggy_fixtures_where_variants_disagree_are_suggested_for_repeats(self):
         self.assertEqual(score.repeat_suggestions(self.records, self.labels), ["bug"])  # C caught it, B did not
 
+    def test_stages_show_where_the_expected_rule_is_lost_and_whether_the_bug_was_found_anyway(self):
+        b = score.stage_metrics("B", self.records, self.labels)
+        c = score.stage_metrics("C", self.records, self.labels)
+        self.assertEqual((b["expected"], b["not_candidate"], b["dropped"], b["kept"]), (1, 0, 1, 0))  # API-03: candidate, not kept
+        self.assertEqual((b["found"], b["kept_not_found"]), (0, 0))
+        self.assertEqual((c["kept"], c["found_kept"], c["found_without_rule"]), (1, 1, 0))
+
+    def test_a_bug_found_without_its_rule_is_counted_as_such(self):
+        rec = record("bug", "C", "buggy", [finding(32, "Not paginated")], selected=("ERR-03",))
+        rec["report"]["retrieval"]["candidates"] = [{"ruleId": "ERR-03"}]  # API-03 never became a candidate
+        records = {("bug", "C", 1): rec}
+        labels = dict([label(records, "bug", "C", 0, "TP", matches="API-03")])
+        s = score.stage_metrics("C", records, labels)
+        self.assertEqual((s["not_candidate"], s["found"], s["found_without_rule"]), (1, 1, 1))
+
+    def test_variant_a_has_no_retrieval_stages(self):
+        records = {("bug", "A", 1): record("bug", "A", "buggy", [])}
+        self.assertIsNone(score.stage_metrics("A", records, {}))
+
 
 if __name__ == "__main__":
     unittest.main()
