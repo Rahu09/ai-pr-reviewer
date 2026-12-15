@@ -1,0 +1,95 @@
+name: Deploy
+
+# A version tag (git tag v0.4.0 && git push origin v0.4.0) tests, builds, pushes and deploys that commit.
+# "Run workflow" redeploys an image that already exists, without building: that is the rollback.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Existing image tag to deploy, e.g. v0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+# One deployment at a time, and never cancel one halfway.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/rahu09/ai-pr-reviewer # lowercase: GHCR rejects anything else
+
+jobs:
+  image:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      # The jar that passed the tests is the jar that goes into the image.
+      - name: Test and build the jar
+        working-directory: backend
+        run: ./mvnw -B verify
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.ref_name }}
+            ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+
+  deploy:
+    needs: image
+    # "image" is skipped for a rollback; the deployment must still run then, but not after a failed build.
+    if: ${{ !cancelled() && (needs.image.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TAG: ${{ inputs.image_tag || github.ref_name }}
+      HOST: ${{ secrets.DEPLOY_HOST }}
+      DOMAIN: ${{ vars.DOMAIN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }} # pinned: never trust whatever key answers
+        run: |
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || { echo "not an image tag: $TAG"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host server\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n' "$HOST" > ~/.ssh/config
+      # The server runs the files of the release it deploys. A rollback changes only the app image.
+      - name: Copy the deployment files
+        if: github.event_name == 'push'
+        run: scp deploy/compose.prod.yaml deploy/Caddyfile deploy/deploy.sh deploy/backup.sh deploy/restore-check.sh server:/opt/ai-pr-reviewer/
+      - name: Deploy
+        run: |
+          # shellcheck disable=SC2029 # $TAG is meant to expand here; it was checked above
+          ssh server "bash /opt/ai-pr-reviewer/deploy.sh '$TAG'"
+      - name: Check it from the internet
+        run: curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-all-errors "https://$DOMAIN/actuator/health"

@@ -1,0 +1,34 @@
+# Only these two paths exist for the internet. Everything else is answered here and never reaches the app:
+# /api/** calls paid models and writes to GitHub (PLAN §6 rule 12, ADR-0015).
+{$DOMAIN} {
+	log
+
+	@webhook {
+		method POST
+		path /webhooks/github
+	}
+	handle @webhook {
+		# GitHub sends at most 25 MB. The app reads the whole body before it can check the signature.
+		request_body {
+			max_size 25MB
+		}
+		reverse_proxy app:8080 {
+			# While a deploy restarts the app, hold the delivery and keep trying. GitHub gives up after 10 s and never
+			# sends it again. Only failed connections are retried, so the app can't get one twice.
+			lb_try_duration 8s
+			lb_try_interval 250ms
+		}
+	}
+
+	@health {
+		method GET HEAD
+		path /actuator/health
+	}
+	handle @health {
+		reverse_proxy app:8080
+	}
+
+	handle {
+		respond 404
+	}
+}

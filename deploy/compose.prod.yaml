@@ -1,0 +1,94 @@
+# Production stack on one VM (ADR-0015): caddy (HTTPS) -> app -> postgres. Values come from .env next to this file.
+name: prreviewer
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates: losing them means asking Let's Encrypt again, and it has rate limits
+      - caddy-config:/config
+    networks: [edge]
+    mem_limit: 128m
+    logging: *logging
+
+  app:
+    image: ${APP_IMAGE:-ghcr.io/rahu09/ai-pr-reviewer}:${IMAGE_TAG:?set by deploy.sh}
+    restart: unless-stopped
+    # Loopback only, for the SSH tunnel: ssh -L 8080:localhost:8080 <vm>. Never "8080:8080" (Docker bypasses ufw).
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: .env
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prreviewer
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+    volumes:
+      - model-cache:/cache
+      - type: bind
+        source: ./secrets/github-app.pem
+        target: /run/secrets/github-app.pem
+        read_only: true
+        bind:
+          create_host_path: false # a missing key must fail here, not become an empty folder
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [edge, data]
+    # Worker: up to 30 s (reviewer.queue.shutdown-grace), then HTTP: up to 30 s. Docker's default is 10 s and then SIGKILL,
+    # which would leave reviews RUNNING until their 15-minute lease expires.
+    stop_grace_period: 75s
+    healthcheck:
+      # The JRE image has no curl or wget, so bash speaks HTTP itself.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 90s
+      start_interval: 2s
+    mem_limit: 1536m # the heap gets a third of it (Dockerfile)
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    # No ports: reachable only from the app, through the internal network.
+    environment:
+      POSTGRES_DB: prreviewer
+      POSTGRES_USER: prreviewer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U prreviewer -d prreviewer"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    mem_limit: 512m
+    logging: *logging
+
+networks:
+  edge:
+  data:
+    internal: true # no route to the internet
+
+volumes:
+  caddy-data:
+  caddy-config:
+  pg-data:
+  model-cache:

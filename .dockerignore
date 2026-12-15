@@ -1,0 +1,3 @@
+# The build context is one file: the tested jar. Nothing else (.env, keys, docs) can end up in an image by accident.
+*
+!backend/target/prreviewer-*.jar

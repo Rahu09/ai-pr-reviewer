@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ['**'] # not tags: deploy.yml runs the same tests for those
   pull_request:
 
 jobs:
@@ -11,8 +12,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
