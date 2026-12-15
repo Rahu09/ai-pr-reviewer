@@ -17,6 +17,7 @@ final class StoredRuns {
 
 	static final String HEAD = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 	static final ReviewConfig CONFIG = new ReviewConfig(10, 400, 5, 60_000);
+	static final String VERSION = "0123456789ab";
 
 	private StoredRuns() {
 	}
@@ -26,7 +27,7 @@ final class StoredRuns {
 	}
 
 	static ReviewRun run(UUID id, RunSource source, RunStatus status, Long githubReviewId) {
-		return new ReviewRun(id, null, source, "Rahu09/order-service-demo", 1, "basesha", HEAD, CONFIG, "fake", "fake-model", "review-v2",
+		return new ReviewRun(id, null, source, "Rahu09/order-service-demo", 1, "basesha", HEAD, CONFIG, VERSION, "fake", "fake-model", "review-v2",
 				status, null, null, List.of("src/OrderController.java", "src/OrderService.java"),
 				List.of(new SkippedFile("README.md", SkipReason.NOT_JAVA, "")), 12, 100, 10, 50L, 80L,
 				Instant.parse("2026-10-25T10:00:00Z"), Instant.parse("2026-10-25T10:00:01Z"), githubReviewId, null, false);

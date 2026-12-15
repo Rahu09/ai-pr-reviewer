@@ -11,7 +11,7 @@ import java.util.UUID;
 
 /**
  * One row of {@code review_runs}: enough to reproduce and explain a review (which commit, which limits, which model
- * and prompt, what was skipped, what it cost). Nullable columns are boxed because a failed run has no tokens, etc.
+ * and prompt, what was skipped, what it cost). {@code configVersion} is null for runs stored before Chunk 12. Nullable columns are boxed because a failed run has no tokens, etc.
  */
 public record ReviewRun(
 		UUID id,
@@ -22,6 +22,7 @@ public record ReviewRun(
 		String baseSha,
 		String headSha,
 		ReviewConfig config,
+		String configVersion,
 		String provider,
 		String model,
 		String promptVersion,

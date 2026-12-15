@@ -10,7 +10,11 @@ import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.PING;
 import static io.github.rahu09.prreviewer.webhook.WebhookOutcome.SKIPPED_DAILY_CAP;
 
 import io.github.rahu09.prreviewer.github.PullRequest;
+import io.github.rahu09.prreviewer.queue.ReviewRequestRepository;
+import io.github.rahu09.prreviewer.queue.ReviewRequestRepository.EnqueueResult;
+import io.github.rahu09.prreviewer.queue.ReviewRequestRepository.NewRequest;
 import io.github.rahu09.prreviewer.review.ReviewLimits;
+import io.github.rahu09.prreviewer.review.ReviewSettings;
 import io.github.rahu09.prreviewer.review.model.RunSource;
 import io.github.rahu09.prreviewer.review.run.ReviewRunRepository;
 import io.github.rahu09.prreviewer.webhook.WebhookPayload.Ping;
@@ -26,9 +30,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Decides what a verified delivery means: store it once, and start a review only if it is in scope and trusted
- * (ADR-0019). The review start is an event delivered AFTER this transaction commits, so a review can never begin
- * before the delivery row exists (pitfalls §6).
+ * Decides what a verified delivery means: store it once, and queue a review only if it is in scope and trusted
+ * (ADR-0019). Intake is ONE transaction (ADR-0021): the delivery row, superseding the PR's older queued commits and the
+ * new {@code review_requests} row commit together or not at all, so no accepted work lives only in memory and a failed
+ * insert lets GitHub's redelivery try again.
+ *
+ * <p>Until Chunk 13 the review still also starts in-process, as an event delivered AFTER this transaction commits
+ * (pitfalls §6); the queued requests are not processed yet.
  */
 @Service
 public class WebhookService {
@@ -39,15 +47,19 @@ public class WebhookService {
 	private final ReviewLimits limits;
 	private final ReviewRunRepository runs;
 	private final WebhookDeliveryRepository deliveries;
+	private final ReviewRequestRepository requests;
+	private final ReviewSettings settings;
 	private final ApplicationEventPublisher events;
 	private final Clock clock = Clock.systemUTC();
 
 	public WebhookService(WebhookProperties properties, ReviewLimits limits, ReviewRunRepository runs,
-			WebhookDeliveryRepository deliveries, ApplicationEventPublisher events) {
+			WebhookDeliveryRepository deliveries, ReviewRequestRepository requests, ReviewSettings settings, ApplicationEventPublisher events) {
 		this.properties = properties;
 		this.limits = limits;
 		this.runs = runs;
 		this.deliveries = deliveries;
+		this.requests = requests;
+		this.settings = settings;
 		this.events = events;
 	}
 
@@ -68,10 +80,18 @@ public class WebhookService {
 		var delivery = new Delivery(deliveryId, eventName, event.action(), repo, pr.number(), pr.head().sha());
 		WebhookOutcome stored = store(delivery, outcome, now);
 		if (stored == ACCEPTED) {
+			enqueue(repo, pr.number(), pr.head().sha());
 			String[] parts = repo.split("/", 2);
 			events.publishEvent(new ReviewStartRequested(parts[0], parts[1], pr.number(), pr.head().sha(), deliveryId));
 		}
 		return stored;
+	}
+
+	/** Same transaction as the delivery row: if either write fails, both roll back. */
+	private void enqueue(String repo, int prNumber, String headSha) {
+		int superseded = requests.supersedeOlder(repo, prNumber, headSha);
+		EnqueueResult result = requests.enqueue(new NewRequest(repo, prNumber, headSha, settings.configVersion()));
+		log.info("Review request for {}#{} at {}: {} ({} older queued request(s) superseded)", repo, prNumber, headSha, result, superseded);
 	}
 
 	/** Cheapest checks first; the database is only asked about the cap for a PR that is otherwise going to be reviewed. */

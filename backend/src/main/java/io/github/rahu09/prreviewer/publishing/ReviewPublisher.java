@@ -81,7 +81,7 @@ public class ReviewPublisher {
 		}
 
 		var existing = github.listReviews(owner, repo, run.prNumber()).stream()
-				.filter(r -> ReviewSummaryFormatter.carriesMarker(r.body(), run.headSha(), run.config()))
+				.filter(r -> ReviewSummaryFormatter.carriesMarker(r.body(), run.headSha(), ReviewSummaryFormatter.configVersion(run)))
 				.findFirst();
 		if (existing.isPresent()) {
 			PullRequestReview review = existing.get();

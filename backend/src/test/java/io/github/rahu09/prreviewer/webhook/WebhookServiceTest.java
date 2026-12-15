@@ -3,14 +3,20 @@ package io.github.rahu09.prreviewer.webhook;
 import static io.github.rahu09.prreviewer.webhook.WebhookTestData.REPO;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.rahu09.prreviewer.knowledge.TestKnowledge;
+import io.github.rahu09.prreviewer.queue.ReviewRequest;
+import io.github.rahu09.prreviewer.queue.ReviewRequestRepository;
 import io.github.rahu09.prreviewer.review.ReviewLimits;
+import io.github.rahu09.prreviewer.review.ReviewSettings;
 import io.github.rahu09.prreviewer.review.run.InMemoryReviewRunRepository;
 import io.github.rahu09.prreviewer.webhook.WebhookPayload.Ping;
 import io.github.rahu09.prreviewer.webhook.WebhookPayload.Unsupported;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,8 +36,37 @@ class WebhookServiceTest {
 		stored.add(delivery);
 		return true;
 	};
-	private final WebhookService service = new WebhookService(WebhookTestData.properties("s"), new ReviewLimits(10, 400, 5, 3, 60_000), runs,
-			deliveries, published::add);
+	private final List<ReviewRequestRepository.NewRequest> enqueued = new ArrayList<>();
+	private final List<String> supersededFor = new ArrayList<>();
+	private final ReviewRequestRepository requests = new ReviewRequestRepository() {
+		@Override
+		public EnqueueResult enqueue(NewRequest request) {
+			enqueued.add(request);
+			return EnqueueResult.CREATED;
+		}
+
+		@Override
+		public int supersedeOlder(String repo, int prNumber, String headSha) {
+			supersededFor.add(repo + "#" + prNumber + "@" + headSha);
+			return 0;
+		}
+
+		@Override
+		public Optional<ReviewRequest> claimNext() {
+			throw new UnsupportedOperationException("intake never claims");
+		}
+
+		@Override
+		public Optional<ReviewRequest> find(UUID id) {
+			throw new UnsupportedOperationException();
+		}
+	};
+	private final ReviewLimits limits = new ReviewLimits(10, 400, 5, 3, 60_000);
+	private final ReviewSettings settings = new ReviewSettings(limits, TestKnowledge.PROPERTIES, (_, _) -> {
+		throw new AssertionError("intake never generates");
+	});
+	private final WebhookService service = new WebhookService(WebhookTestData.properties("s"), limits, runs,
+			deliveries, requests, settings, published::add);
 	private int counter = 0;
 
 	private WebhookOutcome send(String event, String json) {
@@ -55,6 +90,9 @@ class WebhookServiceTest {
 			assertThat(d.action()).isEqualTo("opened");
 		});
 		assertThat(published).containsExactly(new ReviewStartRequested("Rahu09", "order-service-demo", 1, "headsha1", "delivery-1"));
+		// ...and the durable request, keyed by the current config version, with older commits superseded first.
+		assertThat(supersededFor).containsExactly(REPO + "#1@headsha1");
+		assertThat(enqueued).containsExactly(new ReviewRequestRepository.NewRequest(REPO, 1, "headsha1", settings.configVersion()));
 	}
 
 	@Test
@@ -98,6 +136,7 @@ class WebhookServiceTest {
 		assertThat(pr("closed", false, "Rahu09", REPO, REPO)).isEqualTo(WebhookOutcome.IGNORED_EVENT);
 		assertThat(stored).hasSize(4);
 		assertThat(published).isEmpty();
+		assertThat(enqueued).isEmpty();
 	}
 
 	@Test
@@ -107,6 +146,7 @@ class WebhookServiceTest {
 		assertThat(pr("opened", false, "Rahu09", REPO, REPO)).isEqualTo(WebhookOutcome.SKIPPED_DAILY_CAP);
 		assertThat(pr("opened", false, "stranger", REPO, REPO)).isEqualTo(WebhookOutcome.IGNORED_UNTRUSTED);
 		assertThat(published).isEmpty();
+		assertThat(enqueued).isEmpty();
 
 		runs.runsToday = 2;
 
@@ -122,6 +162,7 @@ class WebhookServiceTest {
 
 		assertThat(stored).hasSize(1);
 		assertThat(published).hasSize(1);   // one review, not two
+		assertThat(enqueued).hasSize(1);    // one request, not two
 	}
 
 	@Test

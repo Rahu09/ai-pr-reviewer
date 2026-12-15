@@ -1,6 +1,6 @@
 package io.github.rahu09.prreviewer.publishing;
 
-import static io.github.rahu09.prreviewer.publishing.StoredRuns.CONFIG;
+import static io.github.rahu09.prreviewer.publishing.StoredRuns.VERSION;
 import static io.github.rahu09.prreviewer.publishing.StoredRuns.HEAD;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,7 +78,7 @@ class ReviewPublisherTest {
 			assertThat(c.body()).contains("Unbounded list");
 		});
 		assertThat(sent.body()).contains("Cross-file concern");
-		assertThat(ReviewSummaryFormatter.carriesMarker(sent.body(), HEAD, CONFIG)).isTrue();
+		assertThat(ReviewSummaryFormatter.carriesMarker(sent.body(), HEAD, VERSION)).isTrue();
 		assertThat(runs.published).containsExactly(new InMemoryReviewRunRepository.Published(runId, 777L, false));
 	}
 
@@ -127,7 +127,7 @@ class ReviewPublisherTest {
 		// The retry must find the review by its hidden marker, remember its id, and post nothing.
 		seedRunWithOneInlineAndOneSummaryFinding();
 		when(github.getPullRequest("Rahu09", "order-service-demo", 1)).thenReturn(pr("open", HEAD));
-		String bodyGitHubKept = "## AI review\n\n" + ReviewSummaryFormatter.marker(UUID.randomUUID(), HEAD, CONFIG);
+		String bodyGitHubKept = "## AI review\n\n" + ReviewSummaryFormatter.marker(UUID.randomUUID(), HEAD, VERSION);
 		when(github.listReviews("Rahu09", "order-service-demo", 1)).thenReturn(List.of(
 				new PullRequestReview(5, "LGTM from a human"), new PullRequestReview(888, bodyGitHubKept)));
 
@@ -143,7 +143,7 @@ class ReviewPublisherTest {
 		seedRunWithOneInlineAndOneSummaryFinding();
 		when(github.getPullRequest("Rahu09", "order-service-demo", 1)).thenReturn(pr("open", HEAD));
 		when(github.listReviews("Rahu09", "order-service-demo", 1)).thenReturn(List.of(
-				new PullRequestReview(5, ReviewSummaryFormatter.marker(UUID.randomUUID(), "an-older-commit", CONFIG))));
+				new PullRequestReview(5, ReviewSummaryFormatter.marker(UUID.randomUUID(), "an-older-commit", VERSION))));
 		when(github.createReview(any(), any(), anyInt(), any())).thenReturn(9L);
 
 		assertThat(publisher.publish(runId)).isInstanceOf(Posted.class);

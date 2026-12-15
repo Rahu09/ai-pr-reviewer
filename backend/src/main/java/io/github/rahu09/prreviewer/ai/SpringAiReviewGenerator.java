@@ -5,6 +5,7 @@ import io.github.rahu09.prreviewer.review.ReviewGenerationException;
 import io.github.rahu09.prreviewer.review.ReviewGenerator;
 import io.github.rahu09.prreviewer.review.model.CandidateFindings;
 import io.github.rahu09.prreviewer.review.model.GenerationResult;
+import io.github.rahu09.prreviewer.review.model.GeneratorIdentity;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.slf4j.Logger;
@@ -37,12 +38,26 @@ public class SpringAiReviewGenerator implements ReviewGenerator {
 	private final String provider;
 	private final String systemPrompt;
 	private final String userTemplate;
+	private final GeneratorIdentity identity;
 
 	public SpringAiReviewGenerator(ChatModel chatModel, @Value("${spring.ai.model.chat}") String provider) {
 		this.chatClient = ChatClient.create(chatModel);
 		this.provider = provider;
 		this.systemPrompt = read("prompts/" + PROMPT_VERSION + ".st");
 		this.userTemplate = read("prompts/" + PROMPT_VERSION + "-user.st");
+		this.identity = new GeneratorIdentity(provider, configuredModel(chatModel), PROMPT_VERSION);
+	}
+
+	@Override
+	public GeneratorIdentity identity() {
+		return identity;
+	}
+
+	/** The model from the provider's configured default options (e.g. spring.ai.google.genai.chat.options.model). */
+	private static String configuredModel(ChatModel chatModel) {
+		var options = chatModel.getDefaultOptions();
+		String model = options == null ? null : options.getModel();
+		return model == null || model.isBlank() ? "provider-default" : model;
 	}
 
 	@Override

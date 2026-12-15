@@ -48,8 +48,8 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 	public UUID start(RunStart start) {
 		UUID id = UUID.randomUUID();
 		jdbc.sql("""
-				INSERT INTO review_runs (id, source, repo, pr_number, base_sha, head_sha, config, status, started_at)
-				VALUES (:id, :source, :repo, :prNumber, :baseSha, :headSha, CAST(:config AS jsonb), 'RUNNING', :startedAt)
+				INSERT INTO review_runs (id, source, repo, pr_number, base_sha, head_sha, config, config_version, status, started_at)
+				VALUES (:id, :source, :repo, :prNumber, :baseSha, :headSha, CAST(:config AS jsonb), :configVersion, 'RUNNING', :startedAt)
 				""")
 				.param("id", id)
 				.param("source", start.source().name())
@@ -58,6 +58,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				.param("baseSha", start.baseSha())
 				.param("headSha", start.headSha())
 				.param("config", toJson(start.config()))
+				.param("configVersion", start.configVersion())
 				.param("startedAt", utc(start.startedAt()))
 				.update();
 		return id;
@@ -227,6 +228,7 @@ public class JdbcReviewRunRepository implements ReviewRunRepository {
 				rs.getString("base_sha"),
 				rs.getString("head_sha"),
 				json.readValue(rs.getString("config"), ReviewConfig.class),
+				rs.getString("config_version"),
 				rs.getString("provider"),
 				rs.getString("model"),
 				rs.getString("prompt_version"),

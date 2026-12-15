@@ -12,8 +12,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import io.github.rahu09.prreviewer.StubReviewGeneratorConfiguration;
 import io.github.rahu09.prreviewer.TestcontainersConfiguration;
+import io.github.rahu09.prreviewer.review.ReviewSettings;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,7 +32,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-/** Real Spring wiring and the real schema: signature gate, dedupe on the primary key, review started only after commit. */
+/**
+ * Real Spring wiring and the real schema: signature gate, dedupe on the primary key, the review request stored in the
+ * delivery's transaction, and the (temporary) in-process review started only after commit.
+ */
 @ActiveProfiles("test")
 @Import({ TestcontainersConfiguration.class, StubReviewGeneratorConfiguration.class })
 @TestPropertySource(properties = "reviewer.webhook.secret=" + SECRET)
@@ -42,10 +48,16 @@ class WebhookEndToEndTest {
 	@Autowired
 	JdbcClient jdbc;
 
+	@Autowired
+	ReviewSettings settings;
+
 	@MockitoBean
 	InProcessReviewStarter starter;   // the real one would call GitHub and an LLM
 
 	private MockMvc mvc;
+
+	/** Queue tests get their own PR numbers, so rows left by other tests never match. */
+	private static final AtomicInteger NEXT_PR = new AtomicInteger(1000 + (int) (System.nanoTime() % 100_000) * 10);
 
 	@BeforeEach
 	void setUp() {
@@ -100,5 +112,63 @@ class WebhookEndToEndTest {
 
 		assertThat(jdbc.sql("SELECT outcome FROM webhook_deliveries WHERE delivery_id = :id").param("id", id).query(String.class).single()).isEqualTo("IGNORED_UNTRUSTED");
 		verify(starter, never()).onReviewRequested(any());
+	}
+
+	// --- intake into the queue (Chunk 12) ------------------------------------------------------------------------------
+
+	private List<String> requestStates(int pr) {
+		return jdbc.sql("SELECT head_sha || ':' || status || ':' || attempts FROM review_requests WHERE pr_number = :pr ORDER BY created_at, head_sha")
+				.param("pr", pr).query(String.class).list();
+	}
+
+	@Test
+	void openingAPrQueuesOneRequestAndARedeliveryQueuesNoSecond() throws Exception {
+		int pr = NEXT_PR.incrementAndGet();
+		String id = UUID.randomUUID().toString();
+		String json = WebhookTestData.trusted("opened", pr, "c1");
+
+		mvc.perform(signedDelivery(id, json)).andExpect(jsonPath("$.outcome").value("ACCEPTED"));
+		mvc.perform(signedDelivery(id, json)).andExpect(jsonPath("$.outcome").value("DUPLICATE"));
+
+		assertThat(requestStates(pr)).containsExactly("c1:QUEUED:0");
+		assertThat(jdbc.sql("SELECT config_version FROM review_requests WHERE pr_number = :pr").param("pr", pr).query(String.class).single())
+				.isEqualTo(settings.configVersion());
+	}
+
+	@Test
+	void aSecondPushSupersedesTheQueuedRequestOfTheOlderCommit() throws Exception {
+		int pr = NEXT_PR.incrementAndGet();
+
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), WebhookTestData.trusted("opened", pr, "c1"))).andExpect(status().isOk());
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), WebhookTestData.trusted("synchronize", pr, "c2"))).andExpect(status().isOk());
+
+		assertThat(requestStates(pr)).containsExactly("c1:SUPERSEDED:0", "c2:QUEUED:0");
+	}
+
+	@Test
+	void aNewDeliveryRequeuesAFailedCommitButLeavesASucceededOneAlone() throws Exception {
+		int failedPr = NEXT_PR.incrementAndGet();
+		int succeededPr = NEXT_PR.incrementAndGet();
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), WebhookTestData.trusted("opened", failedPr, "c1"))).andExpect(status().isOk());
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), WebhookTestData.trusted("opened", succeededPr, "c1"))).andExpect(status().isOk());
+		jdbc.sql("UPDATE review_requests SET status = 'FAILED', attempts = 3, last_error = 'boom' WHERE pr_number = :pr").param("pr", failedPr).update();
+		jdbc.sql("UPDATE review_requests SET status = 'SUCCEEDED', attempts = 1 WHERE pr_number = :pr").param("pr", succeededPr).update();
+
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), WebhookTestData.trusted("reopened", failedPr, "c1"))).andExpect(status().isOk());
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), WebhookTestData.trusted("reopened", succeededPr, "c1"))).andExpect(status().isOk());
+
+		assertThat(requestStates(failedPr)).containsExactly("c1:QUEUED:0");
+		assertThat(jdbc.sql("SELECT last_error FROM review_requests WHERE pr_number = :pr").param("pr", failedPr).query(String.class).optional()).isEmpty();
+		assertThat(requestStates(succeededPr)).containsExactly("c1:SUCCEEDED:1");
+	}
+
+	@Test
+	void anIgnoredDeliveryQueuesNothing() throws Exception {
+		int pr = NEXT_PR.incrementAndGet();
+		String fork = WebhookTestData.pullRequestEvent("opened", false, "Rahu09", "stranger/order-service-demo", WebhookTestData.REPO, pr, "c1");
+
+		mvc.perform(signedDelivery(UUID.randomUUID().toString(), fork)).andExpect(jsonPath("$.outcome").value("IGNORED_UNTRUSTED"));
+
+		assertThat(requestStates(pr)).isEmpty();
 	}
 }

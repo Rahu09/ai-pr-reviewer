@@ -12,8 +12,9 @@ import java.util.UUID;
 /** Persistence of review runs and their findings (plain SQL, no JPA: ADR-0004). */
 public interface ReviewRunRepository {
 
-	/** What is known before the pipeline starts. */
-	record RunStart(RunSource source, String repo, int prNumber, String baseSha, String headSha, ReviewConfig config, Instant startedAt) {
+	/** What is known before the pipeline starts. {@code configVersion} is {@link io.github.rahu09.prreviewer.review.ConfigVersion} of the run's settings. */
+	record RunStart(RunSource source, String repo, int prNumber, String baseSha, String headSha, ReviewConfig config, String configVersion,
+			Instant startedAt) {
 	}
 
 	/** Inserts a {@code RUNNING} row in its own transaction, so even a crash mid-review leaves a trace. */

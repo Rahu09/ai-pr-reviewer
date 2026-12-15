@@ -1,16 +1,11 @@
 package io.github.rahu09.prreviewer.publishing;
 
-import io.github.rahu09.prreviewer.review.ReviewConfig;
 import io.github.rahu09.prreviewer.review.model.FindingStatus;
 import io.github.rahu09.prreviewer.review.model.Severity;
 import io.github.rahu09.prreviewer.review.run.ReviewRun;
 import io.github.rahu09.prreviewer.review.run.StoredFinding;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.EnumMap;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,24 +33,20 @@ final class ReviewSummaryFormatter {
 	private ReviewSummaryFormatter() {
 	}
 
-	/** Short, stable id of the settings a review ran with: same SHA and same config means the same review. */
-	static String configVersion(ReviewConfig config) {
-		try {
-			byte[] digest = MessageDigest.getInstance("SHA-256").digest(config.toString().getBytes(StandardCharsets.UTF_8));
-			return HexFormat.of().formatHex(digest, 0, 4);
-		}
-		catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("SHA-256 is always available", e);
-		}
+	/** Runs stored before Chunk 12 have no config version; their marker says so instead of guessing one. */
+	static final String NO_CONFIG_VERSION = "none";
+
+	/** The run's {@link io.github.rahu09.prreviewer.review.ConfigVersion}: same SHA and same version means the same review. */
+	static String configVersion(ReviewRun run) {
+		return run.configVersion() == null ? NO_CONFIG_VERSION : run.configVersion();
 	}
 
-	static String marker(UUID runId, String headSha, ReviewConfig config) {
-		return "<!-- ai-pr-reviewer run=%s sha=%s config=%s -->".formatted(runId, headSha, configVersion(config));
+	static String marker(UUID runId, String headSha, String configVersion) {
+		return "<!-- ai-pr-reviewer run=%s sha=%s config=%s -->".formatted(runId, headSha, configVersion);
 	}
 
 	/** True if a review body was written for this commit and these settings (the run id may differ: a retry, another run). */
-	static boolean carriesMarker(String body, String headSha, ReviewConfig config) {
-		String version = configVersion(config);
+	static boolean carriesMarker(String body, String headSha, String version) {
 		return MARKER.matcher(body).results().anyMatch(m -> m.group(1).equals(headSha) && m.group(2).equals(version));
 	}
 
@@ -107,7 +98,7 @@ final class ReviewSummaryFormatter {
 		}
 
 		String content = out.toString();
-		String footer = "\n---\n" + ADVISORY + "\n\n" + marker(run.id(), run.headSha(), run.config());
+		String footer = "\n---\n" + ADVISORY + "\n\n" + marker(run.id(), run.headSha(), configVersion(run));
 		if (content.length() > MAX_BODY_CHARS) {
 			content = content.substring(0, MAX_BODY_CHARS) + "\n\n_(truncated)_\n";
 		}

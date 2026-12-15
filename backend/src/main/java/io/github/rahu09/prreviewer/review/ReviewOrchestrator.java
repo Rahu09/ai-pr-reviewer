@@ -79,7 +79,8 @@ public class ReviewOrchestrator {
 		ReviewConfig defaults = ReviewConfig.from(limits, knowledge.mode());
 		ReviewConfig config = override == null ? defaults : override.applyTo(defaults);
 		Instant started = clock.instant();
-		UUID runId = runs.start(new ReviewRunRepository.RunStart(source, repo, prNumber, baseSha, headSha, config, started));
+		UUID runId = runs.start(new ReviewRunRepository.RunStart(source, repo, prNumber, baseSha, headSha, config,
+				ConfigVersion.of(generator.identity(), config), started));
 
 		FailedStage stage = FailedStage.FETCH;
 		ReviewOutcome outcome;
